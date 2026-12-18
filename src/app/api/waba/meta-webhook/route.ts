@@ -1,0 +1,109 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
+
+/**
+ * Meta Cloud API Webhook Verification (GET)
+ * Checks hub.verify_token against any configured WabaAccountConfig.webhookVerifyToken.
+ */
+export async function GET(req: NextRequest) {
+  const { searchParams } = req.nextUrl;
+  const mode = searchParams.get('hub.mode');
+  const token = searchParams.get('hub.verify_token');
+  const challenge = searchParams.get('hub.challenge');
+
+  if (mode === 'subscribe' && token && challenge) {
+    const matched = await prisma.wabaAccountConfig.findFirst({
+      where: { webhookVerifyToken: token },
+      select: { id: true },
+    });
+
+    if (matched) {
+      return new NextResponse(challenge, {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      });
+    }
+  }
+
+  return NextResponse.json({ error: 'Forbidden: invalid verify token' }, { status: 403 });
+}
+
+/**
+ * Meta Cloud API Webhook Receiver (POST)
+ * Processes message delivery statuses and inbound messages (including STOP -> OPT_OUT).
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const payload = await req.json();
+    const entries = Array.isArray(payload?.entry) ? payload.entry : [];
+
+    for (const entry of entries) {
+      const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+      for (const change of changes) {
+        const value = change?.value;
+        if (!value) continue;
+
+        const phoneNumberId = value?.metadata?.phone_number_id
+          ? String(value.metadata.phone_number_id)
+          : null;
+
+        const wabaAccount = phoneNumberId
+          ? await prisma.socialAccount.findFirst({
+              where: { platform: 'WHATSAPP', externalAccountId: phoneNumberId },
+              select: { id: true },
+            })
+          : await prisma.socialAccount.findFirst({
+              where: { platform: 'WHATSAPP' },
+              select: { id: true },
+            });
+
+        if (!wabaAccount) continue;
+
+        const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
+        for (const st of statuses) {
+          const firstError = Array.isArray(st?.errors) ? st.errors[0] : null;
+          await prisma.wabaWebhookLog.create({
+            data: {
+              socialAccountId: wabaAccount.id,
+              eventType: 'MESSAGE_STATUS',
+              status: String(st?.status || 'DELIVERED').toUpperCase(),
+              recipientPhone: st?.recipient_id ? String(st.recipient_id) : null,
+              errorCode: firstError?.code ? String(firstError.code) : null,
+              errorMessage: firstError?.title ? String(firstError.title) : null,
+              payloadSummary: `Meta Webhook Status: ${st?.status || 'unknown'} (${st?.id || 'wamid'})`,
+            },
+          });
+        }
+
+        const messages = Array.isArray(value?.messages) ? value.messages : [];
+        for (const msg of messages) {
+          const from = msg?.from ? String(msg.from) : '';
+          const textBody = msg?.text?.body ? String(msg.text.body) : '';
+
+          await prisma.wabaWebhookLog.create({
+            data: {
+              socialAccountId: wabaAccount.id,
+              eventType: 'INBOUND_MESSAGE',
+              status: 'RECEIVED',
+              recipientPhone: from || null,
+              payloadSummary: `Pesan masuk: "${textBody.slice(0, 120) || msg?.type || 'media'}"`,
+            },
+          });
+
+          // Auto OPT_OUT when contact replies STOP or UNSUBSCRIBE
+          if (from && /\b(stop|unsubscribe|berhenti)\b/i.test(textBody)) {
+            await prisma.contact.updateMany({
+              where: { phone: { contains: from.slice(-8) } },
+              data: { wabaOptInStatus: 'OPT_OUT', wabaOptOutAt: new Date() },
+            });
+          }
+        }
+      }
+    }
+
+    return NextResponse.json({ received: true });
+  } catch (err) {
+    console.error('Error processing Meta WABA webhook:', err);
+    return NextResponse.json({ error: 'Invalid webhook payload' }, { status: 400 });
+  }
+}

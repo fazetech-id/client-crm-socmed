@@ -1,0 +1,450 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  SALES
+  MARKETING
+}
+
+enum ContactStatus {
+  LEAD
+  PROSPECT
+  CUSTOMER
+  CHURNED
+}
+
+enum DealStage {
+  NEW
+  QUALIFIED
+  PROPOSAL
+  NEGOTIATION
+  WON
+  LOST
+}
+
+enum ActivityType {
+  NOTE
+  CALL
+  EMAIL
+  MEETING
+  SOCIAL_DM
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum SocialPlatform {
+  INSTAGRAM
+  TIKTOK
+  FACEBOOK
+  YOUTUBE
+  X
+  THREADS
+  WHATSAPP
+}
+
+enum MetricSourceType {
+  MOCK
+  MANUAL
+  CSV
+  API
+}
+
+enum SocialPostType {
+  REEL
+  VIDEO
+  IMAGE
+  CAROUSEL
+  THREAD
+  SHORT
+}
+
+model Department {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       User[]
+}
+
+model RoleDefinition {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  description     String?
+  baseRole        UserRole @default(SALES)
+  isSystem        Boolean  @default(false)
+  permissionsJson String   @default("[]")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  users           User[]
+}
+
+model User {
+  id           String          @id @default(cuid())
+  name         String
+  email        String          @unique
+  passwordHash String
+  role         UserRole        @default(SALES)
+  customRoleId String?
+  customRole   RoleDefinition? @relation(fields: [customRoleId], references: [id])
+  jobTitle      String?
+  department    String?
+  departmentId  String?
+  departmentRef Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  isActive      Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  contacts     Contact[]
+  deals        Deal[]
+  activities   Activity[]
+  tasks        Task[]
+  conversations  Conversation[]
+  messages       Message[]
+  wabaBroadcasts WabaBroadcast[]
+}
+
+model Contact {
+  id         String        @id @default(cuid())
+  name       String
+  email      String?
+  phone      String?
+  company    String?
+  status     ContactStatus @default(LEAD)
+  source     String        @default("OTHER")
+  notes           String?
+  wabaOptInStatus String        @default("OPT_IN")
+  wabaOptInAt     DateTime?
+  wabaOptOutAt    DateTime?
+  ownerId         String
+  owner      User          @relation(fields: [ownerId], references: [id])
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  tags          ContactTag[]
+  deals         Deal[]
+  activities    Activity[]
+  tasks         Task[]
+  conversations Conversation[]
+}
+
+model Tag {
+  id       String       @id @default(cuid())
+  name     String       @unique
+  color    String       @default("#3b82f6")
+  contacts ContactTag[]
+}
+
+model ContactTag {
+  contactId String
+  tagId     String
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, tagId])
+}
+
+model Deal {
+  id                String     @id @default(cuid())
+  title             String
+  value             Float      @default(0)
+  currency          String     @default("IDR")
+  stage             DealStage  @default(NEW)
+  probability       Int        @default(20)
+  expectedCloseDate DateTime?
+  position          Int        @default(0)
+  contactId         String
+  contact           Contact    @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  ownerId           String
+  owner             User       @relation(fields: [ownerId], references: [id])
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  activities        Activity[]
+  tasks             Task[]
+}
+
+model Activity {
+  id          String       @id @default(cuid())
+  type        ActivityType @default(NOTE)
+  description String
+  contactId   String?
+  contact     Contact?     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  dealId      String?
+  deal        Deal?        @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User         @relation(fields: [userId], references: [id])
+  createdAt   DateTime     @default(now())
+}
+
+model Task {
+  id         String       @id @default(cuid())
+  title      String
+  dueDate    DateTime?
+  priority   TaskPriority @default(MEDIUM)
+  completed  Boolean      @default(false)
+  contactId  String?
+  contact    Contact?     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  dealId     String?
+  deal       Deal?        @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  assigneeId String
+  assignee   User         @relation(fields: [assigneeId], references: [id])
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+}
+
+model SocialAccount {
+  id                String         @id @default(cuid())
+  platform          SocialPlatform
+  handle            String
+  displayName       String
+  profileUrl        String?
+  category          String         @default("Brand Official")
+  connectionMode    String         @default("MANUAL_CSV")
+  externalAccountId String?
+  syncInterval      String         @default("DAILY")
+  accessTokenMasked String?
+  scopes            String?
+  configJson        String?
+  isConnected       Boolean        @default(true)
+  lastSyncedAt      DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  metricsDaily   SocialMetricDaily[]
+  posts          SocialPost[]
+  wabaTemplates  WabaTemplate[]
+  wabaBroadcasts WabaBroadcast[]
+  wabaConfig     WabaAccountConfig?
+  wabaAutoReplies WabaAutoReplyRule[]
+  wabaDrips      WabaDripSequence[]
+  wabaWebhookLogs WabaWebhookLog[]
+
+  @@unique([platform, handle])
+}
+
+model SocialMetricDaily {
+  id              String           @id @default(cuid())
+  accountId       String
+  account         SocialAccount    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  date            DateTime
+  followers       Int              @default(0)
+  followersGained Int              @default(0)
+  impressions     Int              @default(0)
+  reach           Int              @default(0)
+  engagements     Int              @default(0)
+  profileViews    Int              @default(0)
+  clicks          Int              @default(0)
+  sourceType      MetricSourceType @default(MOCK)
+  createdAt       DateTime         @default(now())
+
+  @@unique([accountId, date])
+}
+
+model SocialPost {
+  id             String         @id @default(cuid())
+  accountId      String
+  account        SocialAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  externalId     String?
+  titleOrCaption String
+  postType       SocialPostType @default(IMAGE)
+  publishedAt    DateTime
+  views           Int            @default(0)
+  reach           Int            @default(0)
+  impressions     Int            @default(0)
+  likes           Int            @default(0)
+  comments        Int            @default(0)
+  shares          Int            @default(0)
+  saves           Int            @default(0)
+  clicks          Int            @default(0)
+  avgWatchSeconds Int            @default(0)
+  permalink       String?
+  engagementRate  Float          @default(0)
+  createdAt       DateTime       @default(now())
+}
+
+enum ConversationStatus {
+  OPEN
+  SNOOZED
+  RESOLVED
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+model Conversation {
+  id                 String             @id @default(cuid())
+  contactId          String
+  contact            Contact            @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel            String             @default("INSTAGRAM")
+  status             ConversationStatus @default(OPEN)
+  unreadCount        Int                @default(0)
+  lastMessagePreview String?
+  lastMessageAt      DateTime           @default(now())
+  assigneeId         String?
+  assignee           User?              @relation(fields: [assigneeId], references: [id])
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  messages           Message[]
+}
+
+model Message {
+  id             String           @id @default(cuid())
+  conversationId String
+  conversation   Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  direction      MessageDirection @default(INBOUND)
+  body           String           @default("")
+  mediaUrl       String?
+  mediaType      String?
+  fileName       String?
+  fileSize       Int?
+  senderName     String
+  senderId       String?
+  sender         User?            @relation(fields: [senderId], references: [id])
+  isInternalNote Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+}
+
+model StorageSetting {
+  id                String   @id @default("default")
+  provider          String   @default("LOCAL")
+  localDir          String   @default("public/uploads/inbox")
+  s3Bucket          String?
+  s3Region          String?
+  s3Endpoint        String?
+  s3AccessKey       String?
+  s3SecretKey       String?
+  s3SecretKeyMasked String?
+  s3PublicUrl       String?
+  maxFileSizeMb     Int      @default(25)
+  updatedAt         DateTime @updatedAt
+}
+
+model WabaTemplate {
+  id              String        @id @default(cuid())
+  socialAccountId String
+  socialAccount   SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  name            String
+  category        String        @default("MARKETING")
+  language        String        @default("id")
+  status          String        @default("APPROVED")
+  headerText      String?
+  bodyText        String
+  footerText      String?
+  buttonLabel     String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  broadcasts      WabaBroadcast[]
+
+  @@unique([socialAccountId, name])
+}
+
+model WabaBroadcast {
+  id              String        @id @default(cuid())
+  socialAccountId String
+  socialAccount   SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  name            String
+  templateId      String
+  template        WabaTemplate  @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  targetSummary   String        @default("Semua Kontak")
+  totalRecipients Int           @default(0)
+  sentCount       Int           @default(0)
+  deliveredCount  Int           @default(0)
+  readCount       Int           @default(0)
+  failedCount     Int           @default(0)
+  status          String        @default("COMPLETED")
+  scheduledAt     DateTime?
+  sentAt          DateTime?
+  createdById     String
+  createdBy       User          @relation(fields: [createdById], references: [id])
+  createdAt       DateTime      @default(now())
+}
+
+model WabaAccountConfig {
+  id                 String        @id @default(cuid())
+  socialAccountId    String        @unique
+  socialAccount      SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  qualityRating      String        @default("GREEN")
+  messagingTier      String        @default("TIER_10K")
+  isVerifiedBusiness Boolean       @default(true)
+  about              String?
+  businessCategory   String?
+  website            String?
+  email              String?
+  address            String?
+  businessHours      String?
+  webhookUrl         String?
+  webhookVerifyToken String?
+  updatedAt          DateTime      @updatedAt
+}
+
+model WabaAutoReplyRule {
+  id              String        @id @default(cuid())
+  socialAccountId String
+  socialAccount   SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  name            String
+  triggerType     String        @default("KEYWORD")
+  keywords        String?
+  replyText       String?
+  templateId      String?
+  isActive        Boolean       @default(true)
+  hitCount        Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+model WabaDripSequence {
+  id              String        @id @default(cuid())
+  socialAccountId String
+  socialAccount   SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  name            String
+  triggerEvent    String        @default("LEAD_CREATED")
+  delayHours      Int           @default(24)
+  templateId      String
+  isActive        Boolean       @default(true)
+  enrolledCount   Int           @default(0)
+  sentCount       Int           @default(0)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+}
+
+model WabaWebhookLog {
+  id              String        @id @default(cuid())
+  socialAccountId String
+  socialAccount   SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  eventType       String        @default("MESSAGE_STATUS")
+  status          String        @default("DELIVERED")
+  recipientPhone  String?
+  errorCode       String?
+  errorMessage    String?
+  payloadSummary  String
+  createdAt       DateTime      @default(now())
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  userName   String
+  action     String
+  entityType String
+  entityId   String?
+  summary    String
+  createdAt  DateTime @default(now())
+}
