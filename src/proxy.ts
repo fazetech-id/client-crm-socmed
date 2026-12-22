@@ -2,7 +2,15 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/auth';
 
-const PUBLIC_PATHS = ['/login', '/api/auth/login', '/api/auth/logout'];
+const PUBLIC_PATHS = [
+  '/login',
+  '/privacy-policy',
+  '/terms',
+  '/data-deletion',
+  '/api/auth/login',
+  '/api/auth/logout',
+  '/api/waba/meta-webhook',
+];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

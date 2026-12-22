@@ -134,6 +134,20 @@ export default function LoginPage() {
             </div>
           </div>
         </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-[11px] text-zinc-500">
+          <a href="/privacy-policy" className="hover:text-zinc-800 hover:underline">
+            Privacy Policy
+          </a>
+          <span>·</span>
+          <a href="/terms" className="hover:text-zinc-800 hover:underline">
+            Terms of Service
+          </a>
+          <span>·</span>
+          <a href="/data-deletion" className="hover:text-zinc-800 hover:underline">
+            Data Deletion
+          </a>
+        </div>
       </div>
     </div>
   );

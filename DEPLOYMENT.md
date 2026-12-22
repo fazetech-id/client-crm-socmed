@@ -32,6 +32,16 @@ AUTH_SECRET="ganti-dengan-random-secret-minimal-32-karakter"
 
 NODE_ENV="production"
 PORT=3000
+
+# Opsional: App Induk untuk 1-Click OAuth Social Connect (/api/oauth/[platform]/callback)
+META_APP_ID=""
+META_APP_SECRET=""
+TIKTOK_CLIENT_KEY=""
+TIKTOK_CLIENT_SECRET=""
+GOOGLE_CLIENT_ID=""
+GOOGLE_CLIENT_SECRET=""
+X_CLIENT_ID=""
+X_CLIENT_SECRET=""
 ```
 
 > [!IMPORTANT]

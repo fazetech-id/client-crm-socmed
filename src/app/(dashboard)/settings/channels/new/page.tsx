@@ -12,6 +12,7 @@ import {
   Webhook,
   ExternalLink,
   ListChecks,
+  LogIn,
 } from 'lucide-react';
 import { SocialPlatform } from '@prisma/client';
 import { PLATFORM_META } from '@/lib/social/types';
@@ -34,6 +35,7 @@ export default function NewChannelPage() {
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [oauthError, setOauthError] = useState('');
 
   const [form, setForm] = useState({
     handle: '',
@@ -55,6 +57,8 @@ export default function NewChannelPage() {
 
   useEffect(() => {
     setOrigin(window.location.origin);
+    const err = new URLSearchParams(window.location.search).get('oauthError');
+    if (err) setOauthError(err);
   }, []);
 
   const webhookUrl =
@@ -157,11 +161,36 @@ export default function NewChannelPage() {
       {/* Step 2: 2-Column Enterprise Configuration */}
       <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
         <div className="lg:col-span-2 space-y-5">
+          {oauthError && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-lg p-3.5">
+              <strong>Info OAuth Login:</strong> {oauthError}
+            </div>
+          )}
+
           {errorMsg && (
             <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-md p-3">
               {errorMsg}
             </div>
           )}
+
+          {/* 1-Click OAuth Login Card */}
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-indigo-950">
+                Hubungkan Cepat via Login ({meta.label})
+              </div>
+              <p className="text-[11px] text-indigo-800/80 mt-0.5">
+                Client cukup login & klik Izinkan tanpa perlu salin Token/Secret manual (memerlukan App Induk di `.env`).
+              </p>
+            </div>
+            <a
+              href={`/api/oauth/${selectedPlatform.toLowerCase()}/start`}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 transition"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              Login & Hubungkan {meta.label}
+            </a>
+          </div>
 
           {/* Card 1: Identitas */}
           <Panel>
