@@ -51,6 +51,11 @@ export default function ChannelDetailPage({ params }: { params: Promise<{ id: st
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [origin, setOrigin] = useState('https://crm.domainanda.com');
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
 
   const [form, setForm] = useState({
     handle: '',
@@ -143,7 +148,10 @@ export default function ChannelDetailPage({ params }: { params: Promise<{ id: st
   const spec = PLATFORM_CONFIG_SPECS[channel.platform];
   const meta = PLATFORM_META[channel.platform];
   const isMessaging = meta.channelType === 'MESSAGING';
-  const webhookUrl = `https://crm.yourdomain.com/api/webhooks/${channel.platform.toLowerCase()}`;
+  const webhookUrl =
+    channel.platform === 'WHATSAPP'
+      ? `${origin}/api/waba/meta-webhook`
+      : `${origin}/api/webhooks/${channel.platform.toLowerCase()}`;
 
   return (
     <div className="space-y-5">

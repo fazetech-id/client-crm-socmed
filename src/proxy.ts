@@ -10,6 +10,7 @@ const PUBLIC_PATHS = [
   '/api/auth/login',
   '/api/auth/logout',
   '/api/waba/meta-webhook',
+  '/api/webhooks',
 ];
 
 export async function proxy(request: NextRequest) {

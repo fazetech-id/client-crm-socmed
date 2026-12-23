@@ -53,7 +53,7 @@ export const PLATFORM_CONFIG_SPECS: Record<SocialPlatform, PlatformConfigSpec> =
     extraFields: [
       { key: 'metaAppId', label: 'Meta App ID', placeholder: '102938475612345', mono: true },
       { key: 'metaAppSecret', label: 'Meta App Secret', placeholder: '••••••••••••', isSecret: true, mono: true },
-      { key: 'webhookVerifyToken', label: 'Webhook Verify Token', placeholder: 'pulsecrm-ig-verify', isSecret: true, mono: true },
+      { key: 'webhookVerifyToken', label: 'Webhook Verify Token', placeholder: 'pulsecrm-ig-verify', mono: true },
     ],
   },
   FACEBOOK: {
@@ -82,7 +82,7 @@ export const PLATFORM_CONFIG_SPECS: Record<SocialPlatform, PlatformConfigSpec> =
     extraFields: [
       { key: 'metaAppId', label: 'Meta App ID', placeholder: '102938475612345', mono: true },
       { key: 'metaAppSecret', label: 'Meta App Secret', placeholder: '••••••••••••', isSecret: true, mono: true },
-      { key: 'webhookVerifyToken', label: 'Webhook Verify Token', placeholder: 'pulsecrm-fb-verify', isSecret: true, mono: true },
+      { key: 'webhookVerifyToken', label: 'Webhook Verify Token', placeholder: 'pulsecrm-fb-verify', mono: true },
     ],
   },
   THREADS: {
@@ -136,7 +136,7 @@ export const PLATFORM_CONFIG_SPECS: Record<SocialPlatform, PlatformConfigSpec> =
     extraFields: [
       { key: 'whatsappApiKey', label: 'WhatsApp API Key / BSP Key', placeholder: 'wa_live_key_...', isSecret: true, mono: true },
       { key: 'wabaId', label: 'WhatsApp Business Account (WABA) ID', placeholder: '201928374655432', mono: true },
-      { key: 'webhookVerifyToken', label: 'Webhook Verify Token', placeholder: 'pulsecrm-wa-verify', isSecret: true, mono: true },
+      { key: 'webhookVerifyToken', label: 'Webhook Verify Token', placeholder: 'pulsecrm-wa-verify', mono: true },
       { key: 'businessCategory', label: 'Business Vertical', placeholder: 'SaaS / Retail / Services' },
     ],
   },

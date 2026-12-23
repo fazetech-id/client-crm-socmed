@@ -12,12 +12,37 @@ export async function GET(req: NextRequest) {
   const challenge = searchParams.get('hub.challenge');
 
   if (mode === 'subscribe' && token && challenge) {
-    const matched = await prisma.wabaAccountConfig.findFirst({
+    const envVerifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN?.trim();
+    if (envVerifyToken && token === envVerifyToken) {
+      return new NextResponse(challenge, {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      });
+    }
+
+    const matchedConfig = await prisma.wabaAccountConfig.findFirst({
       where: { webhookVerifyToken: token },
       select: { id: true },
     });
 
-    if (matched) {
+    let matchedChannel = false;
+    if (!matchedConfig) {
+      const waAccounts = await prisma.socialAccount.findMany({
+        where: { platform: 'WHATSAPP' },
+        select: { configJson: true },
+      });
+      matchedChannel = waAccounts.some((acc) => {
+        if (!acc.configJson) return false;
+        try {
+          const parsed = JSON.parse(acc.configJson) as Record<string, string>;
+          return parsed.webhookVerifyToken === token;
+        } catch {
+          return false;
+        }
+      });
+    }
+
+    if (matchedConfig || matchedChannel) {
       return new NextResponse(challenge, {
         status: 200,
         headers: { 'Content-Type': 'text/plain' },
