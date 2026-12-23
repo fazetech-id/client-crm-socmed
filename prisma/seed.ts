@@ -30,43 +30,54 @@ function daysFromNow(days: number): Date {
 
 async function main() {
   const includeDemoData = process.env.SEED_DEMO_DATA === 'true';
-  console.log(`Seeding database (includeDemoData=${includeDemoData})...`);
+  const resetDb = process.env.SEED_RESET === 'true';
+  console.log(`Seeding database (includeDemoData=${includeDemoData}, resetDb=${resetDb})...`);
 
-  // Clear existing data in dependency order
-  await prisma.auditLog.deleteMany();
-  await prisma.wabaWebhookLog.deleteMany();
-  await prisma.wabaDripSequence.deleteMany();
-  await prisma.wabaAutoReplyRule.deleteMany();
-  await prisma.wabaAccountConfig.deleteMany();
-  await prisma.wabaBroadcast.deleteMany();
-  await prisma.wabaTemplate.deleteMany();
-  await prisma.message.deleteMany();
-  await prisma.conversation.deleteMany();
-  await prisma.activity.deleteMany();
-  await prisma.task.deleteMany();
-  await prisma.deal.deleteMany();
-  await prisma.contactTag.deleteMany();
-  await prisma.tag.deleteMany();
-  await prisma.contact.deleteMany();
-  await prisma.socialPost.deleteMany();
-  await prisma.socialMetricDaily.deleteMany();
-  await prisma.socialAccount.deleteMany();
-  await prisma.user.deleteMany();
-  await prisma.roleDefinition.deleteMany();
-  await prisma.department.deleteMany();
+  if (resetDb) {
+    // Clear existing data in dependency order only when SEED_RESET=true
+    await prisma.auditLog.deleteMany();
+    await prisma.wabaWebhookLog.deleteMany();
+    await prisma.wabaDripSequence.deleteMany();
+    await prisma.wabaAutoReplyRule.deleteMany();
+    await prisma.wabaAccountConfig.deleteMany();
+    await prisma.wabaBroadcast.deleteMany();
+    await prisma.wabaTemplate.deleteMany();
+    await prisma.message.deleteMany();
+    await prisma.conversation.deleteMany();
+    await prisma.activity.deleteMany();
+    await prisma.task.deleteMany();
+    await prisma.deal.deleteMany();
+    await prisma.contactTag.deleteMany();
+    await prisma.tag.deleteMany();
+    await prisma.contact.deleteMany();
+    await prisma.socialPost.deleteMany();
+    await prisma.socialMetricDaily.deleteMany();
+    await prisma.socialAccount.deleteMany();
+    await prisma.user.deleteMany();
+    await prisma.roleDefinition.deleteMany();
+    await prisma.department.deleteMany();
+  }
 
   const [deptOps, deptSales, deptMkt] = await Promise.all([
-    prisma.department.create({
-      data: { name: 'Operations', description: 'Manajemen operasional, admin, dan tata kelola sistem' },
+    prisma.department.upsert({
+      where: { name: 'Operations' },
+      update: {},
+      create: { name: 'Operations', description: 'Manajemen operasional, admin, dan tata kelola sistem' },
     }),
-    prisma.department.create({
-      data: { name: 'Revenue & Sales', description: 'Akuisisi klien, pipeline deals, dan closing' },
+    prisma.department.upsert({
+      where: { name: 'Revenue & Sales' },
+      update: {},
+      create: { name: 'Revenue & Sales', description: 'Akuisisi klien, pipeline deals, dan closing' },
     }),
-    prisma.department.create({
-      data: { name: 'Marketing & Growth', description: 'Kampanye social media, konten, dan inbound leads' },
+    prisma.department.upsert({
+      where: { name: 'Marketing & Growth' },
+      update: {},
+      create: { name: 'Marketing & Growth', description: 'Kampanye social media, konten, dan inbound leads' },
     }),
-    prisma.department.create({
-      data: { name: 'Customer Support', description: 'Layanan pelanggan dan Omnichannel Inbox' },
+    prisma.department.upsert({
+      where: { name: 'Customer Support' },
+      update: {},
+      create: { name: 'Customer Support', description: 'Layanan pelanggan dan Omnichannel Inbox' },
     }),
   ]);
 
@@ -75,8 +86,10 @@ async function main() {
   const passwordHash = await bcrypt.hash(adminPassword, 10);
 
   const [adminRole, salesRole, marketingRole] = await Promise.all([
-    prisma.roleDefinition.create({
-      data: {
+    prisma.roleDefinition.upsert({
+      where: { name: 'ADMIN' },
+      update: {},
+      create: {
         name: 'ADMIN',
         description: 'Akses penuh seluruh modul CRM, Social Channels, dan RBAC.',
         baseRole: UserRole.ADMIN,
@@ -84,8 +97,10 @@ async function main() {
         permissionsJson: JSON.stringify(DEFAULT_ROLE_PERMISSIONS.ADMIN),
       },
     }),
-    prisma.roleDefinition.create({
-      data: {
+    prisma.roleDefinition.upsert({
+      where: { name: 'SALES' },
+      update: {},
+      create: {
         name: 'SALES',
         description: 'Fokus manajemen Kontak, Deals Pipeline, Tasks, dan Inbox pelanggan.',
         baseRole: UserRole.SALES,
@@ -93,8 +108,10 @@ async function main() {
         permissionsJson: JSON.stringify(DEFAULT_ROLE_PERMISSIONS.SALES),
       },
     }),
-    prisma.roleDefinition.create({
-      data: {
+    prisma.roleDefinition.upsert({
+      where: { name: 'MARKETING' },
+      update: {},
+      create: {
         name: 'MARKETING',
         description: 'Fokus Social Analytics, Channels, Lead Acquisition, dan Inbox.',
         baseRole: UserRole.MARKETING,
@@ -104,8 +121,10 @@ async function main() {
     }),
   ]);
 
-  const admin = await prisma.user.create({
-    data: {
+  await prisma.user.upsert({
+    where: { email: adminEmail },
+    update: {},
+    create: {
       name: 'Raka Pratama (Admin)',
       email: adminEmail,
       passwordHash,
@@ -117,6 +136,7 @@ async function main() {
       isActive: true,
     },
   });
+  const admin = await prisma.user.findUniqueOrThrow({ where: { email: adminEmail } });
 
   await prisma.storageSetting.upsert({
     where: { id: 'default' },
