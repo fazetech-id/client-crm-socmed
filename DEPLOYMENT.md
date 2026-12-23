@@ -49,23 +49,20 @@ X_CLIENT_SECRET=""
 
 ---
 
-## 3. Migrasi Database ke PostgreSQL (Jika Pindah dari SQLite)
+## 3. Migrasi Database ke PostgreSQL (Otomatis dari `.env`)
 
-Secara default di development, `prisma/schema.prisma` menggunakan `provider = "sqlite"`. Untuk production menggunakan PostgreSQL:
+Prisma secara bawaan mewajibkan `provider` ditulis literal di `prisma/schema.prisma`, namun di project ini sudah disediakan script `scripts/sync-prisma-provider.mjs` (otomatis jalan saat `npm run build` atau `npm run db:sync`) yang membaca `DB_PROVIDER` / `DATABASE_URL` dari `.env`.
 
-1. Ubah `datasource db` di `prisma/schema.prisma`:
-   ```prisma
-   datasource db {
-     provider = "postgresql"
-     url      = env("DATABASE_URL")
-   }
-   ```
-2. Karena riwayat folder `prisma/migrations` sebelumnya dibuat untuk SQLite, saat pertama kali pindah ke PostgreSQL jalankan:
-   ```bash
-   npx prisma generate
-   npx prisma db push
-   ```
-   *(Jika tetap menggunakan SQLite di staging/production kecil, cukup jalankan `npx prisma migrate deploy`.)*
+Untuk production menggunakan PostgreSQL, cukup atur di `.env`:
+```env
+DB_PROVIDER="postgresql"
+DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/pulsecrm?schema=public"
+```
+Lalu jalankan:
+```bash
+npm run db:sync
+```
+*(Perintah di atas otomatis mengubah `provider` di `prisma/schema.prisma` menjadi `postgresql`, menjalankan `npx prisma generate`, dan menyinkronkan schema via `npx prisma db push`.)*
 3. **Isi Data Sistem Inti (Tanpa Data Dummy)**:
    ```bash
    npx prisma db seed

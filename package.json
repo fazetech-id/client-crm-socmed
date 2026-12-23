@@ -4,10 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "node scripts/sync-prisma-provider.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:sync": "node scripts/sync-prisma-provider.mjs && npx prisma generate && npx prisma db push"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
