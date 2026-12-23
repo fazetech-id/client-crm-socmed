@@ -56,76 +56,89 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const session = await getSession();
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (!canEditSocial(session.role)) {
-    return NextResponse.json(
-      { error: 'Hanya Admin atau Marketing yang dapat menambah channel' },
-      { status: 403 }
-    );
-  }
+  try {
+    const session = await getSession();
+    if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!canEditSocial(session.role)) {
+      return NextResponse.json(
+        { error: 'Hanya Admin atau Marketing yang dapat menambah channel' },
+        { status: 403 }
+      );
+    }
 
-  const body = await request.json();
-  const parsed = createAccountSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || 'Data channel tidak valid' },
-      { status: 400 }
-    );
-  }
+    const body = await request.json();
+    const parsed = createAccountSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || 'Data channel tidak valid' },
+        { status: 400 }
+      );
+    }
 
-  const masked = parsed.data.accessToken ? maskSecretValue(parsed.data.accessToken) : null;
-  const configJson = sanitizePlatformConfig(parsed.data.platform, parsed.data.platformConfig);
+    const masked = parsed.data.accessToken ? maskSecretValue(parsed.data.accessToken) : null;
+    const configJson = sanitizePlatformConfig(parsed.data.platform, parsed.data.platformConfig);
 
-  const account = await prisma.socialAccount.upsert({
-    where: {
-      platform_handle: {
+    const account = await prisma.socialAccount.upsert({
+      where: {
+        platform_handle: {
+          platform: parsed.data.platform,
+          handle: parsed.data.handle,
+        },
+      },
+      update: {
+        displayName: parsed.data.displayName,
+        profileUrl: parsed.data.profileUrl || null,
+        category: parsed.data.category,
+        connectionMode: parsed.data.connectionMode,
+        externalAccountId: parsed.data.externalAccountId || null,
+        syncInterval: parsed.data.syncInterval,
+        ...(masked ? { accessTokenMasked: masked } : {}),
+        scopes: parsed.data.scopes || null,
+        ...(configJson ? { configJson } : {}),
+        lastSyncedAt: new Date(),
+      },
+      create: {
         platform: parsed.data.platform,
         handle: parsed.data.handle,
-      },
-    },
-    update: {
-      displayName: parsed.data.displayName,
-      profileUrl: parsed.data.profileUrl || null,
-      category: parsed.data.category,
-      connectionMode: parsed.data.connectionMode,
-      externalAccountId: parsed.data.externalAccountId || null,
-      syncInterval: parsed.data.syncInterval,
-      ...(masked ? { accessTokenMasked: masked } : {}),
-      scopes: parsed.data.scopes || null,
-      ...(configJson ? { configJson } : {}),
-      lastSyncedAt: new Date(),
-    },
-    create: {
-      platform: parsed.data.platform,
-      handle: parsed.data.handle,
-      displayName: parsed.data.displayName,
-      profileUrl: parsed.data.profileUrl || null,
-      category: parsed.data.category,
-      connectionMode: parsed.data.connectionMode,
-      externalAccountId: parsed.data.externalAccountId || null,
-      syncInterval: parsed.data.syncInterval,
-      accessTokenMasked: masked,
-      scopes: parsed.data.scopes || null,
-      configJson,
-      lastSyncedAt: new Date(),
-    },
-  });
-
-  if (parsed.data.initialFollowers && parsed.data.initialFollowers > 0) {
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
-    await prisma.socialMetricDaily.upsert({
-      where: { accountId_date: { accountId: account.id, date: today } },
-      update: { followers: parsed.data.initialFollowers },
-      create: {
-        accountId: account.id,
-        date: today,
-        followers: parsed.data.initialFollowers,
-        sourceType: MetricSourceType.MANUAL,
+        displayName: parsed.data.displayName,
+        profileUrl: parsed.data.profileUrl || null,
+        category: parsed.data.category,
+        connectionMode: parsed.data.connectionMode,
+        externalAccountId: parsed.data.externalAccountId || null,
+        syncInterval: parsed.data.syncInterval,
+        accessTokenMasked: masked,
+        scopes: parsed.data.scopes || null,
+        configJson,
+        lastSyncedAt: new Date(),
       },
     });
-  }
 
-  return NextResponse.json({ account }, { status: 201 });
+    if (parsed.data.initialFollowers && parsed.data.initialFollowers > 0) {
+      const today = new Date();
+      today.setUTCHours(0, 0, 0, 0);
+      await prisma.socialMetricDaily.upsert({
+        where: { accountId_date: { accountId: account.id, date: today } },
+        update: { followers: parsed.data.initialFollowers },
+        create: {
+          accountId: account.id,
+          date: today,
+          followers: parsed.data.initialFollowers,
+          sourceType: MetricSourceType.MANUAL,
+        },
+      });
+    }
+
+    return NextResponse.json({ account }, { status: 201 });
+  } catch (err) {
+    console.error('Error creating/updating social account:', err);
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? `Gagal menyimpan channel: ${err.message}`
+            : 'Terjadi kesalahan server saat menyimpan channel.',
+      },
+      { status: 500 }
+    );
+  }
 }

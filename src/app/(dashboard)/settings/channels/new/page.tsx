@@ -86,25 +86,37 @@ export default function NewChannelPage() {
     setErrorMsg('');
     setSaving(true);
 
-    const res = await fetch('/api/social/accounts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        platform: selectedPlatform,
-        ...form,
-      }),
-    });
+    try {
+      const res = await fetch('/api/social/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platform: selectedPlatform,
+          ...form,
+        }),
+      });
 
-    const json = await res.json();
-    setSaving(false);
+      const rawText = await res.text();
+      let json: { error?: string } = {};
+      try {
+        json = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        json = { error: `Server error (${res.status}): respons bukan JSON valid.` };
+      }
 
-    if (!res.ok) {
-      setErrorMsg(json.error || 'Gagal menghubungkan channel');
-      return;
+      setSaving(false);
+
+      if (!res.ok) {
+        setErrorMsg(json.error || `Gagal menghubungkan channel (HTTP ${res.status})`);
+        return;
+      }
+
+      router.push('/settings/channels');
+      router.refresh();
+    } catch {
+      setSaving(false);
+      setErrorMsg('Terjadi kesalahan jaringan saat menghubungi server.');
     }
-
-    router.push('/settings/channels');
-    router.refresh();
   }
 
   return (
