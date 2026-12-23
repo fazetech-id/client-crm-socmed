@@ -78,5 +78,19 @@ export async function POST(
     return metaWabaPost(req);
   }
 
+  try {
+    const body = await req.json();
+    await prisma.auditLog.create({
+      data: {
+        userName: `${platform} Webhook`,
+        action: 'CREATE',
+        entityType: 'CHANNEL_WEBHOOK',
+        summary: `Webhook diterima untuk ${platform}: ${JSON.stringify(body).slice(0, 160)}`,
+      },
+    });
+  } catch {
+    // Ignore non-JSON payloads
+  }
+
   return NextResponse.json({ received: true, platform });
 }

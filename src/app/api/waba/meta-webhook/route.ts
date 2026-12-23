@@ -72,17 +72,33 @@ export async function POST(req: NextRequest) {
           ? String(value.metadata.phone_number_id)
           : null;
 
-        const wabaAccount = phoneNumberId
+        let wabaAccount = phoneNumberId
           ? await prisma.socialAccount.findFirst({
               where: { platform: 'WHATSAPP', externalAccountId: phoneNumberId },
               select: { id: true },
             })
-          : await prisma.socialAccount.findFirst({
-              where: { platform: 'WHATSAPP' },
-              select: { id: true },
-            });
+          : null;
 
-        if (!wabaAccount) continue;
+        // Fallback to first connected WHATSAPP account (important for Meta Dashboard "Test" webhooks which use dummy phone_number_id)
+        if (!wabaAccount) {
+          wabaAccount = await prisma.socialAccount.findFirst({
+            where: { platform: 'WHATSAPP' },
+            orderBy: { createdAt: 'asc' },
+            select: { id: true },
+          });
+        }
+
+        if (!wabaAccount) {
+          await prisma.auditLog.create({
+            data: {
+              userName: 'Meta Webhook',
+              action: 'CREATE',
+              entityType: 'WABA_WEBHOOK_UNMATCHED',
+              summary: `Webhook diterima (${String(change?.field || 'unknown')}), tetapi belum ada channel WhatsApp di Channels & Adapters.`,
+            },
+          });
+          continue;
+        }
 
         const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
         for (const st of statuses) {
@@ -122,6 +138,18 @@ export async function POST(req: NextRequest) {
               data: { wabaOptInStatus: 'OPT_OUT', wabaOptOutAt: new Date() },
             });
           }
+        }
+
+        // Catch-all for other Meta test webhook fields (e.g. message_template_status_update, account_update)
+        if (statuses.length === 0 && messages.length === 0) {
+          await prisma.wabaWebhookLog.create({
+            data: {
+              socialAccountId: wabaAccount.id,
+              eventType: String(change?.field || 'META_EVENT').toUpperCase(),
+              status: 'RECEIVED',
+              payloadSummary: `Meta Test/Event (${String(change?.field || 'webhook')}): ${JSON.stringify(value).slice(0, 180)}`,
+            },
+          });
         }
       }
     }
