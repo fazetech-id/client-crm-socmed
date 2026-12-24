@@ -220,9 +220,9 @@ export default function NewWabaTemplatePage() {
             <div>
               <div className="mb-1.5 flex items-center justify-between">
                 <label className="text-xs font-semibold text-zinc-700">Isi Pesan (Body) *</label>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-[11px] text-zinc-400">Sisipkan variabel:</span>
-                  {['{{1}}', '{{2}}', '{{3}}'].map((token) => (
+                  {['{{nama_pelanggan}}', '{{no_order}}', '{{tanggal}}', '{{1}}', '{{2}}'].map((token) => (
                     <button
                       key={token}
                       type="button"

@@ -7,6 +7,12 @@ export interface MetaSendTemplateParams {
   to: string;
   templateName: string;
   languageCode: string;
+  bodyVariables?: Array<{ name: string; value: string }>;
+  headerMedia?: {
+    mediaUrl: string;
+    mediaType: MediaCategory;
+    fileName?: string | null;
+  } | null;
 }
 
 export interface MetaSendResult {
@@ -33,6 +39,41 @@ export async function sendMetaWabaTemplate(
   }
 
   try {
+    const components: Record<string, unknown>[] = [];
+
+    if (params.headerMedia?.mediaUrl) {
+      const mType = params.headerMedia.mediaType.toLowerCase();
+      if (mType === 'image' || mType === 'video' || mType === 'document') {
+        const mediaObj: Record<string, unknown> = { link: params.headerMedia.mediaUrl };
+        if (mType === 'document' && params.headerMedia.fileName) {
+          mediaObj.filename = params.headerMedia.fileName;
+        }
+        components.push({
+          type: 'header',
+          parameters: [{ type: mType, [mType]: mediaObj }],
+        });
+      }
+    }
+
+    if (params.bodyVariables && params.bodyVariables.length > 0) {
+      components.push({
+        type: 'body',
+        parameters: params.bodyVariables.map((v) =>
+          /^\d+$/.test(v.name)
+            ? { type: 'text', text: v.value }
+            : { type: 'text', parameter_name: v.name, text: v.value }
+        ),
+      });
+    }
+
+    const templatePayload: Record<string, unknown> = {
+      name: params.templateName,
+      language: { code: params.languageCode || 'id' },
+    };
+    if (components.length > 0) {
+      templatePayload.components = components;
+    }
+
     const res = await fetch(
       `https://graph.facebook.com/v21.0/${encodeURIComponent(params.phoneNumberId)}/messages`,
       {
@@ -45,10 +86,7 @@ export async function sendMetaWabaTemplate(
           messaging_product: 'whatsapp',
           to: params.to.replace(/[^0-9+]/g, ''),
           type: 'template',
-          template: {
-            name: params.templateName,
-            language: { code: params.languageCode || 'id' },
-          },
+          template: templatePayload,
         }),
       }
     );
@@ -105,6 +143,77 @@ export async function sendMetaWabaText(params: {
           to: params.to.replace(/[^0-9]/g, ''),
           type: 'text',
           text: { body: params.body },
+        }),
+      }
+    );
+
+    const json = (await res.json()) as {
+      messages?: { id?: string }[];
+      error?: { message?: string };
+    };
+    if (!res.ok) {
+      return {
+        mode: 'LIVE_META_API',
+        ok: false,
+        error: json?.error?.message || `Meta API HTTP ${res.status}`,
+      };
+    }
+
+    return {
+      mode: 'LIVE_META_API',
+      ok: true,
+      messageId: json?.messages?.[0]?.id,
+    };
+  } catch (err) {
+    return {
+      mode: 'LIVE_META_API',
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error calling Meta Cloud API',
+    };
+  }
+}
+
+export async function sendMetaWabaMedia(params: {
+  phoneNumberId?: string | null;
+  accessToken?: string | null;
+  to: string;
+  mediaUrl: string;
+  mediaType: MediaCategory;
+  caption?: string;
+  fileName?: string | null;
+}): Promise<MetaSendResult> {
+  if (!params.phoneNumberId || !params.accessToken) {
+    return {
+      mode: 'SIMULATED',
+      ok: false,
+      error: 'Phone Number ID atau System User Token WABA belum dikonfigurasi.',
+    };
+  }
+
+  const mType = params.mediaType.toLowerCase() as 'image' | 'video' | 'audio' | 'document';
+  const mediaPayload: Record<string, unknown> = { link: params.mediaUrl };
+  if (params.caption && mType !== 'audio') {
+    mediaPayload.caption = params.caption;
+  }
+  if (mType === 'document' && params.fileName) {
+    mediaPayload.filename = params.fileName;
+  }
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(params.phoneNumberId)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          recipient_type: 'individual',
+          to: params.to.replace(/[^0-9]/g, ''),
+          type: mType,
+          [mType]: mediaPayload,
         }),
       }
     );

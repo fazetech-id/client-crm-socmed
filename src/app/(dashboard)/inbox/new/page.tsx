@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Info, MessageSquarePlus, Send, UserPlus, Users } from 'lucide-react';
+import { ArrowLeft, Info, MessageSquarePlus, Paperclip, Send, Upload, UserPlus, Users, X } from 'lucide-react';
 import { PageHeader, Panel, PanelHeader, StatusBadge } from '@/components/ui/EnterprisePrimitives';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
+import { extractTemplateVariables, interpolateTemplateText } from '@/lib/waba/template-vars';
 
 interface ContactOption {
   id: string;
@@ -43,6 +44,15 @@ export default function NewOutboundChatPage() {
   const [recipientMode, setRecipientMode] = useState<'EXISTING' | 'NEW'>('EXISTING');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [templateVariables, setTemplateVariables] = useState<Record<string, string>>({});
+  const [attachment, setAttachment] = useState<{
+    mediaUrl: string;
+    mediaType: string;
+    fileName: string;
+    fileSize: number;
+  } | null>(null);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState('');
 
   const [form, setForm] = useState({
     channel: 'WHATSAPP',
@@ -104,11 +114,18 @@ export default function NewOutboundChatPage() {
         setWabaTemplates(list);
         if (list.length > 0) {
           const first = list[0];
+          const vars = extractTemplateVariables(first.headerText, first.bodyText);
+          const initVars: Record<string, string> = {};
+          vars.forEach((v) => {
+            initVars[v] = '';
+          });
+          setTemplateVariables(initVars);
           const previewBody = [first.headerText, first.bodyText, first.footerText]
             .filter(Boolean)
             .join('\n\n');
           setForm((f) => ({ ...f, templateId: first.id, body: previewBody }));
         } else {
+          setTemplateVariables({});
           setForm((f) => ({ ...f, templateId: '', body: '' }));
         }
       })
@@ -123,6 +140,38 @@ export default function NewOutboundChatPage() {
         );
 
   const selectedContact = contacts.find((c) => c.id === form.contactId);
+  const selectedTemplate = wabaTemplates.find((t) => t.id === form.templateId);
+  const selectedTemplateVars = selectedTemplate
+    ? extractTemplateVariables(selectedTemplate.headerText, selectedTemplate.bodyText)
+    : [];
+
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError('');
+    setUploadingFile(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/inbox/upload', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        setUploadError(data.error || 'Gagal mengunggah file');
+      } else {
+        setAttachment({
+          mediaUrl: data.mediaUrl,
+          mediaType: data.mediaType,
+          fileName: data.fileName,
+          fileSize: data.fileSize,
+        });
+      }
+    } catch {
+      setUploadError('Terjadi kesalahan saat mengunggah file');
+    } finally {
+      setUploadingFile(false);
+      e.target.value = '';
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -137,14 +186,18 @@ export default function NewOutboundChatPage() {
             newContactName: form.newContactName,
             newContactTarget: form.newContactTarget,
             templateId: form.templateId || null,
+            templateVariables: form.channel === 'WHATSAPP' ? templateVariables : undefined,
             body: form.body,
+            ...(attachment || {}),
           }
         : {
             channel: form.channel,
             socialAccountId: form.socialAccountId || null,
             contactId: form.contactId,
             templateId: form.templateId || null,
+            templateVariables: form.channel === 'WHATSAPP' ? templateVariables : undefined,
             body: form.body,
+            ...(attachment || {}),
           };
 
     const res = await fetch('/api/inbox/conversations', {
@@ -325,26 +378,123 @@ export default function NewOutboundChatPage() {
               )}
 
               {form.channel === 'WHATSAPP' && (
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-700 mb-1.5">
-                    Template WABA (Approved) *
-                  </label>
-                  <SearchableSelect
-                    required
-                    options={wabaTemplates.map((t) => ({
-                      value: t.id,
-                      label: `${t.name} (${t.category})`,
-                    }))}
-                    value={form.templateId}
-                    onChange={(val) => {
-                      const tpl = wabaTemplates.find((t) => t.id === val);
-                      const previewBody = tpl
-                        ? [tpl.headerText, tpl.bodyText, tpl.footerText].filter(Boolean).join('\n\n')
-                        : '';
-                      setForm({ ...form, templateId: val, body: previewBody });
-                    }}
-                    placeholder="Pilih template WABA..."
-                  />
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-700 mb-1.5">
+                      Template WABA (Approved) *
+                    </label>
+                    <SearchableSelect
+                      required
+                      options={wabaTemplates.map((t) => ({
+                        value: t.id,
+                        label: `${t.name} (${t.category})`,
+                      }))}
+                      value={form.templateId}
+                      onChange={(val) => {
+                        const tpl = wabaTemplates.find((t) => t.id === val);
+                        const vars = tpl
+                          ? extractTemplateVariables(tpl.headerText, tpl.bodyText)
+                          : [];
+                        const nextVars: Record<string, string> = {};
+                        const defaultName =
+                          recipientMode === 'EXISTING'
+                            ? selectedContact?.name || ''
+                            : form.newContactName || '';
+                        vars.forEach((v, idx) => {
+                          nextVars[v] = idx === 0 && defaultName ? defaultName : '';
+                        });
+                        setTemplateVariables(nextVars);
+                        const rawPreview = tpl
+                          ? [tpl.headerText, tpl.bodyText, tpl.footerText].filter(Boolean).join('\n\n')
+                          : '';
+                        setForm({
+                          ...form,
+                          templateId: val,
+                          body: interpolateTemplateText(rawPreview, nextVars),
+                        });
+                      }}
+                      placeholder="Pilih template WABA..."
+                    />
+                  </div>
+
+                  {selectedTemplateVars.length > 0 && (
+                    <div className="rounded-md border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
+                      <div className="text-[11px] font-semibold text-indigo-800">
+                        Variabel Dinamis Template ({selectedTemplateVars.length})
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {selectedTemplateVars.map((v) => (
+                          <div key={v}>
+                            <label className="block text-[11px] font-mono text-zinc-600 mb-1">
+                              {`{{${v}}}`}
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              placeholder={`Isi nilai ${v}...`}
+                              value={templateVariables[v] || ''}
+                              onChange={(e) => {
+                                const nextVars = { ...templateVariables, [v]: e.target.value };
+                                setTemplateVariables(nextVars);
+                                if (selectedTemplate) {
+                                  const rawPreview = [
+                                    selectedTemplate.headerText,
+                                    selectedTemplate.bodyText,
+                                    selectedTemplate.footerText,
+                                  ]
+                                    .filter(Boolean)
+                                    .join('\n\n');
+                                  setForm((f) => ({
+                                    ...f,
+                                    body: interpolateTemplateText(rawPreview, nextVars),
+                                  }));
+                                }
+                              }}
+                              className="w-full h-8 bg-white border border-zinc-200 rounded px-2.5 text-xs text-zinc-900"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+                      Lampiran Media Header (Opsional: Gambar, Video, atau Dokumen PDF)
+                    </label>
+                    {attachment ? (
+                      <div className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Paperclip className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                          <span className="font-medium text-zinc-800 truncate">{attachment.fileName}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700">
+                            {attachment.mediaType}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setAttachment(null)}
+                          className="text-zinc-400 hover:text-rose-600 cursor-pointer"
+                          title="Hapus lampiran"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <label className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-dashed border-zinc-300 bg-white hover:border-indigo-400 text-xs text-zinc-600 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>{uploadingFile ? 'Mengunggah...' : 'Pilih Foto, Video, atau PDF'}</span>
+                        <input
+                          type="file"
+                          className="hidden"
+                          accept="image/*,video/*,application/pdf,.doc,.docx"
+                          disabled={uploadingFile}
+                          onChange={handleFileUpload}
+                        />
+                      </label>
+                    )}
+                    {uploadError && <p className="text-[11px] text-rose-600 mt-1">{uploadError}</p>}
+                  </div>
                 </div>
               )}
 

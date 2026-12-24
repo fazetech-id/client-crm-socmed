@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
 import { getWabaCredentials, sendMetaWabaTemplate } from '@/lib/waba/meta-client';
 import { backfillMissingTicketNumbers, generateNextTicketNumber } from '@/lib/inbox/ticket';
+import { extractTemplateVariables, interpolateTemplateText } from '@/lib/waba/template-vars';
+import { MediaCategory } from '@/lib/storage';
 
 const createConversationSchema = z.object({
   contactId: z.string().optional().nullable(),
@@ -13,6 +15,7 @@ const createConversationSchema = z.object({
   channel: z.string().default('WHATSAPP'),
   socialAccountId: z.string().optional().nullable(),
   templateId: z.string().optional().nullable(),
+  templateVariables: z.record(z.string(), z.string()).optional(),
   body: z.string().default(''),
   mediaUrl: z.string().optional().nullable(),
   mediaType: z.string().optional().nullable(),
@@ -204,12 +207,33 @@ export async function POST(request: Request) {
       );
     }
 
+    const varNames = extractTemplateVariables(template.headerText, template.bodyText);
+    const varMap = parsed.data.templateVariables || {};
+    const bodyVariables = varNames.map((name) => ({
+      name,
+      value: varMap[name] ?? '',
+    }));
+
+    let headerMedia: { mediaUrl: string; mediaType: MediaCategory; fileName?: string | null } | null = null;
+    if (parsed.data.mediaUrl && parsed.data.mediaType) {
+      const publicUrl = parsed.data.mediaUrl.startsWith('http')
+        ? parsed.data.mediaUrl
+        : new URL(parsed.data.mediaUrl, request.url).toString();
+      headerMedia = {
+        mediaUrl: publicUrl,
+        mediaType: parsed.data.mediaType as MediaCategory,
+        fileName: parsed.data.fileName,
+      };
+    }
+
     const sendRes = await sendMetaWabaTemplate({
       phoneNumberId: creds.phoneNumberId,
       accessToken: creds.accessToken,
       to: contact.phone,
       templateName: template.name,
       languageCode: template.language,
+      bodyVariables,
+      headerMedia,
     });
     if (!sendRes.ok) {
       return NextResponse.json(
@@ -221,7 +245,11 @@ export async function POST(request: Request) {
     externalMessageId = sendRes.messageId || null;
     deliveryStatus = 'SENT';
     if (!messageBody.trim()) {
-      messageBody = [template.headerText, template.bodyText, template.footerText]
+      messageBody = [
+        interpolateTemplateText(template.headerText, varMap),
+        interpolateTemplateText(template.bodyText, varMap),
+        template.footerText,
+      ]
         .filter(Boolean)
         .join('\n\n');
     }

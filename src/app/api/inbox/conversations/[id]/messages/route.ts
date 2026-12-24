@@ -3,13 +3,16 @@ import { z } from 'zod';
 import { MessageDirection } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
-import { sendMetaWabaTemplate, sendMetaWabaText } from '@/lib/waba/meta-client';
+import { sendMetaWabaMedia, sendMetaWabaTemplate, sendMetaWabaText } from '@/lib/waba/meta-client';
+import { extractTemplateVariables } from '@/lib/waba/template-vars';
+import { MediaCategory } from '@/lib/storage';
 
 const createMessageSchema = z.object({
   body: z.string().default(''),
   direction: z.nativeEnum(MessageDirection).default(MessageDirection.OUTBOUND),
   isInternalNote: z.boolean().default(false),
   wabaTemplateId: z.string().optional().nullable(),
+  templateVariables: z.record(z.string(), z.string()).optional(),
   mediaUrl: z.string().optional().nullable(),
   mediaType: z.string().optional().nullable(),
   fileName: z.string().optional().nullable(),
@@ -76,23 +79,58 @@ export async function POST(
         parsed.data.body.trim() ||
         (parsed.data.mediaUrl ? `${parsed.data.fileName || 'Lampiran'}: ${parsed.data.mediaUrl}` : '');
 
-      if (waAccount?.externalAccountId && liveToken && (textToSend || parsed.data.wabaTemplateId)) {
+      if (
+        waAccount?.externalAccountId &&
+        liveToken &&
+        (textToSend || parsed.data.wabaTemplateId || parsed.data.mediaUrl)
+      ) {
         let sendRes;
+        const publicMediaUrl = parsed.data.mediaUrl
+          ? parsed.data.mediaUrl.startsWith('http')
+            ? parsed.data.mediaUrl
+            : new URL(parsed.data.mediaUrl, request.url).toString()
+          : null;
+
         if (parsed.data.wabaTemplateId) {
           const tpl = await prisma.wabaTemplate.findUnique({
             where: { id: parsed.data.wabaTemplateId },
           });
           if (tpl && tpl.status === 'APPROVED') {
+            const varNames = extractTemplateVariables(tpl.headerText, tpl.bodyText);
+            const varMap = parsed.data.templateVariables || {};
             sendRes = await sendMetaWabaTemplate({
               phoneNumberId: waAccount.externalAccountId,
               accessToken: liveToken,
               to: conv.contact.phone,
               templateName: tpl.name,
               languageCode: tpl.language,
+              bodyVariables: varNames.map((name) => ({ name, value: varMap[name] ?? '' })),
+              headerMedia:
+                publicMediaUrl && parsed.data.mediaType
+                  ? {
+                      mediaUrl: publicMediaUrl,
+                      mediaType: parsed.data.mediaType as MediaCategory,
+                      fileName: parsed.data.fileName,
+                    }
+                  : null,
             });
           } else {
-            sendRes = { mode: 'LIVE_META_API' as const, ok: false, error: 'Template WABA tidak valid atau belum APPROVED.' };
+            sendRes = {
+              mode: 'LIVE_META_API' as const,
+              ok: false,
+              error: 'Template WABA tidak valid atau belum APPROVED.',
+            };
           }
+        } else if (publicMediaUrl && parsed.data.mediaType) {
+          sendRes = await sendMetaWabaMedia({
+            phoneNumberId: waAccount.externalAccountId,
+            accessToken: liveToken,
+            to: conv.contact.phone,
+            mediaUrl: publicMediaUrl,
+            mediaType: parsed.data.mediaType as MediaCategory,
+            caption: parsed.data.body.trim() || undefined,
+            fileName: parsed.data.fileName,
+          });
         } else {
           sendRes = await sendMetaWabaText({
             phoneNumberId: waAccount.externalAccountId,

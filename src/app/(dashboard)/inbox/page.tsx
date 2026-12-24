@@ -33,6 +33,7 @@ import {
 import { formatIDR } from '@/lib/format';
 import { PageHeader, StatusBadge } from '@/components/ui/EnterprisePrimitives';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
+import { extractTemplateVariables, interpolateTemplateText } from '@/lib/waba/template-vars';
 
 interface ConversationSummary {
   id: string;
@@ -226,6 +227,7 @@ export default function InboxPage() {
     { id: string; name: string; category: string; headerText: string | null; bodyText: string; footerText: string | null }[]
   >([]);
   const [selectedWabaTplId, setSelectedWabaTplId] = useState('');
+  const [templateVariables, setTemplateVariables] = useState<Record<string, string>>({});
   const [allTags, setAllTags] = useState<{ id: string; name: string; color: string }[]>([]);
   const [newTagName, setNewTagName] = useState('');
   const [savingTag, setSavingTag] = useState(false);
@@ -432,6 +434,7 @@ export default function InboxPage() {
             direction: 'OUTBOUND',
             isInternalNote: false,
             wabaTemplateId: selectedWabaTplId || null,
+            templateVariables: selectedWabaTplId ? templateVariables : undefined,
             ...attachment,
           };
 
@@ -444,6 +447,7 @@ export default function InboxPage() {
     if (res.ok) {
       setMessageText('');
       setSelectedWabaTplId('');
+      setTemplateVariables({});
       setAttachment(null);
       await Promise.all([loadDetail(selectedId), loadConversations(1, false)]);
     }
@@ -951,8 +955,16 @@ export default function InboxPage() {
                                     setSelectedWabaTplId(val);
                                     const tpl = wabaTemplates.find((t) => t.id === val);
                                     if (tpl) {
+                                      const vars = extractTemplateVariables(tpl.headerText, tpl.bodyText);
+                                      const nextVars: Record<string, string> = {};
+                                      vars.forEach((v, idx) => {
+                                        nextVars[v] = idx === 0 && detail?.contact?.name ? detail.contact.name : '';
+                                      });
+                                      setTemplateVariables(nextVars);
                                       const parts = [tpl.headerText, tpl.bodyText, tpl.footerText].filter(Boolean);
-                                      setMessageText(parts.join('\n\n'));
+                                      setMessageText(interpolateTemplateText(parts.join('\n\n'), nextVars));
+                                    } else {
+                                      setTemplateVariables({});
                                     }
                                   }}
                                   placeholder="Kirim Template WABA..."
@@ -961,7 +973,10 @@ export default function InboxPage() {
                               {selectedWabaTplId && (
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedWabaTplId('')}
+                                  onClick={() => {
+                                    setSelectedWabaTplId('');
+                                    setTemplateVariables({});
+                                  }}
                                   className="text-[10px] px-2 py-1 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
                                   title="Batalkan mode template"
                                 >
@@ -970,6 +985,36 @@ export default function InboxPage() {
                               )}
                             </div>
                           )}
+                        </div>
+                      );
+                    })()}
+
+                    {selectedWabaTplId && (() => {
+                      const activeTpl = wabaTemplates.find((t) => t.id === selectedWabaTplId);
+                      const vars = activeTpl ? extractTemplateVariables(activeTpl.headerText, activeTpl.bodyText) : [];
+                      if (vars.length === 0) return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50/40 px-2.5 py-2">
+                          <span className="text-[10px] font-semibold text-indigo-700">Variabel Template:</span>
+                          {vars.map((v) => (
+                            <div key={v} className="flex items-center gap-1">
+                              <span className="text-[10px] font-mono text-zinc-500">{`{{${v}}}`}</span>
+                              <input
+                                type="text"
+                                placeholder={v}
+                                value={templateVariables[v] || ''}
+                                onChange={(e) => {
+                                  const nextVars = { ...templateVariables, [v]: e.target.value };
+                                  setTemplateVariables(nextVars);
+                                  if (activeTpl) {
+                                    const parts = [activeTpl.headerText, activeTpl.bodyText, activeTpl.footerText].filter(Boolean);
+                                    setMessageText(interpolateTemplateText(parts.join('\n\n'), nextVars));
+                                  }
+                                }}
+                                className="h-7 w-32 rounded border border-zinc-200 bg-white px-2 text-[11px] text-zinc-900"
+                              />
+                            </div>
+                          ))}
                         </div>
                       );
                     })()}
