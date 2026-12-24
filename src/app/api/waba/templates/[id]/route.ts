@@ -12,7 +12,11 @@ export async function PATCH(
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!hasPermission(session, 'crm.write') && !hasPermission(session, 'channels.write')) {
+  if (
+    !hasPermission(session, 'channels.manage') &&
+    !hasPermission(session, 'inbox.reply') &&
+    !hasPermission(session, 'crm.contacts.write')
+  ) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -52,7 +56,11 @@ export async function DELETE(
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!hasPermission(session, 'crm.write') && !hasPermission(session, 'channels.write')) {
+  if (
+    !hasPermission(session, 'channels.manage') &&
+    !hasPermission(session, 'inbox.reply') &&
+    !hasPermission(session, 'crm.contacts.write')
+  ) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

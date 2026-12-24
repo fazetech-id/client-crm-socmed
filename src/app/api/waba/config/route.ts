@@ -46,7 +46,11 @@ export async function PUT(req: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!hasPermission(session, 'crm.write') && !hasPermission(session, 'channels.write')) {
+  if (
+    !hasPermission(session, 'channels.manage') &&
+    !hasPermission(session, 'inbox.reply') &&
+    !hasPermission(session, 'crm.contacts.write')
+  ) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -58,9 +62,6 @@ export async function PUT(req: NextRequest) {
     }
 
     const data = {
-      qualityRating: String(body.qualityRating || 'GREEN').toUpperCase(),
-      messagingTier: String(body.messagingTier || 'TIER_10K').toUpperCase(),
-      isVerifiedBusiness: Boolean(body.isVerifiedBusiness),
       about: body.about ? String(body.about).trim() : null,
       businessCategory: body.businessCategory ? String(body.businessCategory).trim() : null,
       website: body.website ? String(body.website).trim() : null,
@@ -103,7 +104,7 @@ export async function PUT(req: NextRequest) {
       action: 'UPDATE',
       entityType: 'WABA_CONFIG',
       entityId: socialAccountId,
-      summary: `Memperbarui Profil Bisnis & Webhook WABA (Tier: ${data.messagingTier}, Quality: ${data.qualityRating}${metaSynced ? ', Synced ke Meta' : ''})`,
+      summary: `Memperbarui Profil Bisnis & Webhook WABA${metaSynced ? ' (Synced ke Meta)' : ''}`,
     });
 
     return NextResponse.json({ data: config, metaSynced });
@@ -118,7 +119,11 @@ export async function POST(req: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  if (!hasPermission(session, 'crm.write') && !hasPermission(session, 'channels.write')) {
+  if (
+    !hasPermission(session, 'channels.manage') &&
+    !hasPermission(session, 'inbox.reply') &&
+    !hasPermission(session, 'crm.contacts.write')
+  ) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 

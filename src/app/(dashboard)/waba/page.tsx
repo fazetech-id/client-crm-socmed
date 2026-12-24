@@ -1288,50 +1288,42 @@ export default function WabaHubPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                    Quality Rating Meta
-                  </label>
-                  <select
-                    value={config.qualityRating}
-                    onChange={(e) => setConfig({ ...config, qualityRating: e.target.value })}
-                    className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-800 focus:border-indigo-500 focus:outline-none"
-                  >
-                    <option value="GREEN">GREEN (High Quality)</option>
-                    <option value="YELLOW">YELLOW (Medium Quality)</option>
-                    <option value="RED">RED (Low Quality)</option>
-                  </select>
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-4">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-800">
+                    Status Resmi dari Meta WABA (Read-Only)
+                  </span>
+                  <span className="text-[11px] text-zinc-500">
+                    Otomatis diperbarui via tombol Sync dari Meta
+                  </span>
                 </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                    Messaging Limit Tier
-                  </label>
-                  <select
-                    value={config.messagingTier}
-                    onChange={(e) => setConfig({ ...config, messagingTier: e.target.value })}
-                    className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-800 focus:border-indigo-500 focus:outline-none"
-                  >
-                    <option value="TIER_1K">1.000 pesan / 24 jam</option>
-                    <option value="TIER_10K">10.000 pesan / 24 jam</option>
-                    <option value="TIER_100K">100.000 pesan / 24 jam</option>
-                    <option value="UNLIMITED">Unlimited / 24 jam</option>
-                  </select>
-                </div>
-
-                <div className="flex items-end pb-2">
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-zinc-700">
-                    <input
-                      type="checkbox"
-                      checked={config.isVerifiedBusiness}
-                      onChange={(e) =>
-                        setConfig({ ...config, isVerifiedBusiness: e.target.checked })
-                      }
-                      className="h-4 w-4 rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
-                    />
-                    Official Verified Business (Centang Hijau)
-                  </label>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-md border border-zinc-200 bg-white px-3 py-2">
+                    <div className="text-[11px] text-zinc-500">Quality Rating</div>
+                    <div
+                      className={`mt-0.5 text-xs font-bold ${
+                        config.qualityRating === 'GREEN'
+                          ? 'text-emerald-700'
+                          : config.qualityRating === 'YELLOW'
+                            ? 'text-amber-700'
+                            : 'text-rose-700'
+                      }`}
+                    >
+                      {config.qualityRating}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-zinc-200 bg-white px-3 py-2">
+                    <div className="text-[11px] text-zinc-500">Messaging Limit Tier</div>
+                    <div className="mt-0.5 text-xs font-bold text-zinc-900">
+                      {TIER_LABELS[config.messagingTier] || config.messagingTier}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-zinc-200 bg-white px-3 py-2">
+                    <div className="text-[11px] text-zinc-500">Official Verified Business</div>
+                    <div className="mt-0.5 text-xs font-bold text-zinc-900">
+                      {config.isVerifiedBusiness ? 'Verified (Centang Hijau)' : 'Belum Terverifikasi OBA'}
+                    </div>
+                  </div>
                 </div>
               </div>
 
