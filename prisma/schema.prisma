@@ -352,13 +352,15 @@ model WabaTemplate {
   name            String
   category        String        @default("MARKETING")
   language        String        @default("id")
-  status          String        @default("APPROVED")
+  status          String        @default("PENDING")
+  parameterFormat String        @default("POSITIONAL")
   headerFormat    String        @default("NONE")
   headerText      String?
   bodyText        String
   footerText      String?
   buttonType      String        @default("NONE")
   buttonLabel     String?
+  buttonsJson     String?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 

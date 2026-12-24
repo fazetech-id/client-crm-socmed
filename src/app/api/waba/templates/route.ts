@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSession, hasPermission } from '@/lib/auth';
 import { recordAuditLog } from '@/lib/audit';
-import { createMetaWabaTemplate, getWabaCredentials } from '@/lib/waba/meta-client';
+import { createMetaWabaTemplate, getWabaCredentials, WabaTemplateButton } from '@/lib/waba/meta-client';
+import { extractTemplateVariables } from '@/lib/waba/template-vars';
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
@@ -81,8 +82,7 @@ export async function POST(req: NextRequest) {
 
     const rawName = String(body.name || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
     const category = String(body.category || 'MARKETING').toUpperCase();
-    const language = String(body.language || 'id').toLowerCase();
-    const status = String(body.status || 'APPROVED').toUpperCase();
+    const language = String(body.language || 'id');
     const isAuth = category === 'AUTHENTICATION';
     const codeExpirationMinutes = body.codeExpirationMinutes
       ? Math.min(90, Math.max(1, Number(body.codeExpirationMinutes) || 10))
@@ -104,12 +104,55 @@ export async function POST(req: NextRequest) {
       : body.footerText
       ? String(body.footerText).trim()
       : null;
-    const buttonLabel = isAuth
-      ? String(body.buttonLabel || 'Salin Kode').trim()
+
+    const rawButtons: WabaTemplateButton[] = Array.isArray(body.buttons)
+      ? body.buttons
+          .filter((b: unknown) => b && typeof b === 'object')
+          .slice(0, 10)
+          .map((b: Record<string, unknown>) => ({
+            type: (String(b.type || 'QUICK_REPLY').toUpperCase() as WabaTemplateButton['type']),
+            text: String(b.text || '').trim(),
+            ...(b.url ? { url: String(b.url).trim() } : {}),
+            ...(b.phoneNumber ? { phoneNumber: String(b.phoneNumber).trim() } : {}),
+            ...(b.example ? { example: String(b.example).trim() } : {}),
+          }))
+          .filter((b: WabaTemplateButton) => b.text || b.type === 'COPY_CODE')
+      : [];
+
+    const groupedButtons: WabaTemplateButton[] = [
+      ...rawButtons.filter((b) => b.type === 'QUICK_REPLY'),
+      ...rawButtons.filter((b) => b.type === 'URL').slice(0, 2),
+      ...rawButtons.filter((b) => b.type === 'PHONE_NUMBER').slice(0, 1),
+      ...rawButtons.filter((b) => b.type === 'COPY_CODE').slice(0, 1),
+    ].slice(0, 10);
+
+    const finalButtons: WabaTemplateButton[] = isAuth
+      ? [
+          {
+            type: 'OTP',
+            text: String(body.buttonLabel || 'Salin Kode').trim() || 'Salin Kode',
+          },
+        ]
+      : groupedButtons.length > 0
+      ? groupedButtons
       : body.buttonLabel
-      ? String(body.buttonLabel).trim()
-      : null;
-    const buttonType = isAuth ? 'OTP' : buttonLabel ? 'QUICK_REPLY' : 'NONE';
+      ? [{ type: 'QUICK_REPLY', text: String(body.buttonLabel).trim() }]
+      : [];
+
+    const buttonType = finalButtons[0]?.type || 'NONE';
+    const buttonLabel = finalButtons[0]?.text || null;
+    const buttonsJson = finalButtons.length > 0 ? JSON.stringify(finalButtons) : null;
+
+    const bodyVars = isAuth ? [] : extractTemplateVariables(bodyText);
+    const hasNamedVars = bodyVars.some((v) => !/^\d+$/.test(v));
+    const parameterFormat: 'POSITIONAL' | 'NAMED' = hasNamedVars ? 'NAMED' : 'POSITIONAL';
+    const bodyExamplesMap =
+      body.bodyExamples && typeof body.bodyExamples === 'object' ? (body.bodyExamples as Record<string, string>) : {};
+    const bodyExamples = bodyVars.map((name) => ({
+      name,
+      value: String(bodyExamplesMap[name] || 'contoh').trim(),
+    }));
+    const headerExample = body.headerExample ? String(body.headerExample).trim() : null;
 
     if (!rawName || !bodyText) {
       return NextResponse.json(
@@ -133,19 +176,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let finalStatus = status;
+    let finalStatus = 'PENDING';
     const creds = await getWabaCredentials(socialAccountId);
     if (creds?.wabaId && creds?.accessToken) {
       const metaRes = await createMetaWabaTemplate(creds.wabaId, creds.accessToken, {
         name: rawName,
         category,
         language,
+        parameterFormat,
         headerFormat,
         headerText,
+        headerExample,
         bodyText,
+        bodyExamples,
         footerText,
         buttonType,
         buttonLabel,
+        buttons: finalButtons,
         codeExpirationMinutes,
       });
       if (!metaRes.ok) {
@@ -164,12 +211,14 @@ export async function POST(req: NextRequest) {
         category,
         language,
         status: finalStatus,
+        parameterFormat,
         headerFormat,
         headerText,
         bodyText,
         footerText,
         buttonType,
         buttonLabel,
+        buttonsJson,
       },
     });
 

@@ -281,17 +281,27 @@ export async function getWabaCredentials(socialAccountId: string) {
   };
 }
 
+export interface WabaTemplateButton {
+  type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER' | 'COPY_CODE' | 'OTP';
+  text: string;
+  url?: string;
+  phoneNumber?: string;
+  example?: string;
+}
+
 export interface MetaTemplateParsed {
   name: string;
   category: string;
   language: string;
   status: string;
+  parameterFormat: string;
   headerFormat: string;
   headerText: string | null;
   bodyText: string;
   footerText: string | null;
   buttonType: string;
   buttonLabel: string | null;
+  buttonsJson: string | null;
 }
 
 export async function syncMetaWabaTemplates(wabaId: string, accessToken: string): Promise<{
@@ -313,12 +323,19 @@ export async function syncMetaWabaTemplates(wabaId: string, accessToken: string)
         category?: string;
         language?: string;
         status?: string;
+        parameter_format?: string;
         components?: Array<{
           type?: string;
           format?: string;
           text?: string;
           code_expiration_minutes?: number;
-          buttons?: Array<{ type?: string; text?: string }>;
+          buttons?: Array<{
+            type?: string;
+            text?: string;
+            url?: string;
+            phone_number?: string;
+            example?: string[];
+          }>;
         }>;
       }>;
       error?: { message?: string };
@@ -342,6 +359,13 @@ export async function syncMetaWabaTemplates(wabaId: string, accessToken: string)
         : 'NONE';
       const firstBtn = buttons?.buttons?.[0];
       const buttonType = firstBtn?.type ? String(firstBtn.type).toUpperCase() : 'NONE';
+      const parsedButtons: WabaTemplateButton[] = (buttons?.buttons || []).map((b) => ({
+        type: (String(b.type || 'QUICK_REPLY').toUpperCase() as WabaTemplateButton['type']),
+        text: String(b.text || '').trim(),
+        ...(b.url ? { url: String(b.url) } : {}),
+        ...(b.phone_number ? { phoneNumber: String(b.phone_number) } : {}),
+        ...(Array.isArray(b.example) && b.example[0] ? { example: String(b.example[0]) } : {}),
+      }));
       const defaultAuthBody = '{{1}} adalah kode verifikasi Anda. Demi keamanan, jangan bagikan kode ini.';
       const footerFallback =
         footer?.text
@@ -355,6 +379,7 @@ export async function syncMetaWabaTemplates(wabaId: string, accessToken: string)
         category,
         language: String(t.language || 'id').toLowerCase(),
         status: String(t.status || 'PENDING').toUpperCase(),
+        parameterFormat: String(t.parameter_format || 'POSITIONAL').toUpperCase(),
         headerFormat,
         headerText: header?.text ? String(header.text) : null,
         bodyText: body?.text
@@ -365,6 +390,7 @@ export async function syncMetaWabaTemplates(wabaId: string, accessToken: string)
         footerText: footerFallback,
         buttonType,
         buttonLabel: firstBtn?.text ? String(firstBtn.text) : null,
+        buttonsJson: parsedButtons.length > 0 ? JSON.stringify(parsedButtons) : null,
       };
     });
 
@@ -385,12 +411,16 @@ export async function createMetaWabaTemplate(
     name: string;
     category: string;
     language: string;
+    parameterFormat?: 'POSITIONAL' | 'NAMED';
     headerFormat?: string;
     headerText?: string | null;
+    headerExample?: string | null;
     bodyText: string;
+    bodyExamples?: Array<{ name: string; value: string }>;
     footerText?: string | null;
     buttonType?: string;
     buttonLabel?: string | null;
+    buttons?: WabaTemplateButton[];
     codeExpirationMinutes?: number | null;
   }
 ): Promise<{ ok: boolean; status?: string; error?: string }> {
@@ -413,23 +443,90 @@ export async function createMetaWabaTemplate(
   } else {
     const hFmt = (tpl.headerFormat || (tpl.headerText ? 'TEXT' : 'NONE')).toUpperCase();
     if (hFmt === 'TEXT' && tpl.headerText) {
-      components.push({ type: 'HEADER', format: 'TEXT', text: tpl.headerText });
+      const headerComp: Record<string, unknown> = {
+        type: 'HEADER',
+        format: 'TEXT',
+        text: tpl.headerText,
+      };
+      if (tpl.headerExample) {
+        headerComp.example =
+          tpl.parameterFormat === 'NAMED'
+            ? { header_text_named_params: [{ param_name: '1', example: tpl.headerExample }] }
+            : { header_text: [tpl.headerExample] };
+      }
+      components.push(headerComp);
     } else if (hFmt === 'IMAGE' || hFmt === 'VIDEO' || hFmt === 'DOCUMENT') {
       components.push({ type: 'HEADER', format: hFmt });
     }
-    components.push({ type: 'BODY', text: tpl.bodyText });
+
+    const bodyComp: Record<string, unknown> = { type: 'BODY', text: tpl.bodyText };
+    if (tpl.bodyExamples && tpl.bodyExamples.length > 0) {
+      bodyComp.example =
+        tpl.parameterFormat === 'NAMED'
+          ? {
+              body_text_named_params: tpl.bodyExamples.map((ex) => ({
+                param_name: ex.name,
+                example: ex.value || 'contoh',
+              })),
+            }
+          : {
+              body_text: [tpl.bodyExamples.map((ex) => ex.value || 'contoh')],
+            };
+    }
+    components.push(bodyComp);
+
     if (tpl.footerText) {
       components.push({ type: 'FOOTER', text: tpl.footerText });
     }
-    if (tpl.buttonLabel) {
+
+    const btnList =
+      tpl.buttons && tpl.buttons.length > 0
+        ? tpl.buttons
+        : tpl.buttonLabel
+        ? [{ type: 'QUICK_REPLY' as const, text: tpl.buttonLabel }]
+        : [];
+    if (btnList.length > 0) {
       components.push({
         type: 'BUTTONS',
-        buttons: [{ type: 'QUICK_REPLY', text: tpl.buttonLabel }],
+        buttons: btnList.slice(0, 10).map((b) => {
+          if (b.type === 'URL') {
+            return {
+              type: 'URL',
+              text: b.text,
+              url: b.url || 'https://example.com',
+              ...(b.example ? { example: [b.example] } : {}),
+            };
+          }
+          if (b.type === 'PHONE_NUMBER') {
+            return {
+              type: 'PHONE_NUMBER',
+              text: b.text,
+              phone_number: b.phoneNumber || '+628123456789',
+            };
+          }
+          if (b.type === 'COPY_CODE') {
+            return {
+              type: 'COPY_CODE',
+              example: b.example || 'PROMO2026',
+            };
+          }
+          return { type: 'QUICK_REPLY', text: b.text };
+        }),
       });
     }
   }
 
   try {
+    const payload: Record<string, unknown> = {
+      name: tpl.name,
+      category: tpl.category,
+      language: tpl.language,
+      components,
+    };
+    if (tpl.parameterFormat === 'NAMED' && tpl.category !== 'AUTHENTICATION') {
+      payload.parameter_format = 'NAMED';
+    }
+
     const res = await fetch(
       `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/message_templates`,
       {
@@ -438,12 +535,7 @@ export async function createMetaWabaTemplate(
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          name: tpl.name,
-          category: tpl.category,
-          language: tpl.language,
-          components,
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(10000),
       }
     );
