@@ -7,7 +7,9 @@ import { getWabaCredentials, sendMetaWabaTemplate } from '@/lib/waba/meta-client
 import { backfillMissingTicketNumbers, generateNextTicketNumber } from '@/lib/inbox/ticket';
 
 const createConversationSchema = z.object({
-  contactId: z.string().min(1, 'Kontak wajib dipilih'),
+  contactId: z.string().optional().nullable(),
+  newContactName: z.string().optional().nullable(),
+  newContactTarget: z.string().optional().nullable(),
   channel: z.string().default('WHATSAPP'),
   socialAccountId: z.string().optional().nullable(),
   templateId: z.string().optional().nullable(),
@@ -27,6 +29,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const status = searchParams.get('status') || 'ALL';
   const channel = searchParams.get('channel') || '';
+  const socialAccountId = searchParams.get('socialAccountId') || '';
   const search = searchParams.get('search')?.trim() || '';
   const page = Math.max(Number(searchParams.get('page') || 1), 1);
   const pageSize = Math.min(Math.max(Number(searchParams.get('pageSize') || 20), 1), 50);
@@ -34,6 +37,7 @@ export async function GET(request: Request) {
   const where = {
     ...(status !== 'ALL' ? { status: status as ConversationStatus } : {}),
     ...(channel ? { channel } : {}),
+    ...(socialAccountId ? { socialAccountId } : {}),
     ...(search
       ? {
           OR: [
@@ -87,6 +91,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     conversations: enrichedConversations,
+    accounts: socialAccounts,
     meta: {
       page,
       pageSize,
@@ -109,9 +114,50 @@ export async function POST(request: Request) {
     );
   }
 
-  const contact = await prisma.contact.findUnique({ where: { id: parsed.data.contactId } });
+  let contact = parsed.data.contactId
+    ? await prisma.contact.findUnique({ where: { id: parsed.data.contactId } })
+    : null;
+
   if (!contact) {
-    return NextResponse.json({ error: 'Kontak tidak ditemukan' }, { status: 404 });
+    const rawTarget = parsed.data.newContactTarget?.trim() || '';
+    if (!rawTarget) {
+      return NextResponse.json(
+        { error: 'Pilih kontak CRM atau masukkan nomor/tujuan baru.' },
+        { status: 400 }
+      );
+    }
+
+    if (parsed.data.channel === 'WHATSAPP') {
+      let normalizedPhone = rawTarget.replace(/[^0-9+]/g, '');
+      if (normalizedPhone.startsWith('0')) {
+        normalizedPhone = `+62${normalizedPhone.slice(1)}`;
+      } else if (!normalizedPhone.startsWith('+')) {
+        normalizedPhone = `+${normalizedPhone}`;
+      }
+
+      contact = await prisma.contact.findFirst({
+        where: { phone: { contains: normalizedPhone.slice(-8) } },
+      });
+      if (!contact) {
+        contact = await prisma.contact.create({
+          data: {
+            name: parsed.data.newContactName?.trim() || normalizedPhone,
+            phone: normalizedPhone,
+            source: 'WHATSAPP',
+            ownerId: session.id,
+          },
+        });
+      }
+    } else {
+      contact = await prisma.contact.create({
+        data: {
+          name: parsed.data.newContactName?.trim() || rawTarget,
+          source: parsed.data.channel,
+          notes: `Handle ${parsed.data.channel}: ${rawTarget}`,
+          ownerId: session.id,
+        },
+      });
+    }
   }
 
   let resolvedSocialAccountId: string | null = parsed.data.socialAccountId || null;

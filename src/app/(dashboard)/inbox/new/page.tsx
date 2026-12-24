@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, MessageSquarePlus, Send } from 'lucide-react';
+import { ArrowLeft, Info, MessageSquarePlus, Send, UserPlus, Users } from 'lucide-react';
 import { PageHeader, Panel, PanelHeader, StatusBadge } from '@/components/ui/EnterprisePrimitives';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 
@@ -15,10 +15,12 @@ interface ContactOption {
   source: string;
 }
 
-interface WabaAccountOption {
+interface ChannelAccountOption {
   id: string;
+  platform: string;
   displayName: string;
   handle: string;
+  isConnected: boolean;
 }
 
 interface WabaTemplateOption {
@@ -31,20 +33,23 @@ interface WabaTemplateOption {
   footerText: string | null;
 }
 
-const CHANNELS = ['WHATSAPP', 'INSTAGRAM', 'TIKTOK', 'FACEBOOK', 'THREADS', 'X', 'YOUTUBE'];
+const CHANNELS = ['WHATSAPP', 'INSTAGRAM', 'FACEBOOK', 'TIKTOK', 'THREADS', 'X', 'YOUTUBE'];
 
 export default function NewOutboundChatPage() {
   const router = useRouter();
   const [contacts, setContacts] = useState<ContactOption[]>([]);
-  const [wabaAccounts, setWabaAccounts] = useState<WabaAccountOption[]>([]);
+  const [allAccounts, setAllAccounts] = useState<ChannelAccountOption[]>([]);
   const [wabaTemplates, setWabaTemplates] = useState<WabaTemplateOption[]>([]);
+  const [recipientMode, setRecipientMode] = useState<'EXISTING' | 'NEW'>('EXISTING');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const [form, setForm] = useState({
-    contactId: '',
     channel: 'WHATSAPP',
     socialAccountId: '',
+    contactId: '',
+    newContactName: '',
+    newContactTarget: '',
     templateId: '',
     body: '',
   });
@@ -52,20 +57,40 @@ export default function NewOutboundChatPage() {
   useEffect(() => {
     Promise.all([
       fetch('/api/crm/contacts?pageSize=100').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/waba/broadcasts?limit=1').then((r) => (r.ok ? r.json() : null)),
-    ]).then(([contactJson, wabaJson]) => {
+      fetch('/api/social/accounts').then((r) => (r.ok ? r.json() : null)),
+    ]).then(([contactJson, acctJson]) => {
       const cList: ContactOption[] = contactJson?.contacts || [];
       setContacts(cList);
-      const wList: WabaAccountOption[] = wabaJson?.wabaAccounts || [];
-      setWabaAccounts(wList);
+      const accts: ChannelAccountOption[] = acctJson?.accounts || [];
+      setAllAccounts(accts);
 
+      const firstWa = accts.find((a) => a.platform === 'WHATSAPP');
+      const firstWaContact = cList.find((c) => Boolean(c.phone)) || cList[0];
       setForm((f) => ({
         ...f,
-        contactId: cList[0]?.id || '',
-        socialAccountId: wList[0]?.id || '',
+        socialAccountId: firstWa?.id || '',
+        contactId: firstWaContact?.id || '',
       }));
     });
   }, []);
+
+  const channelAccounts = allAccounts.filter((a) => a.platform === form.channel);
+
+  useEffect(() => {
+    const matchingAccounts = allAccounts.filter((a) => a.platform === form.channel);
+    const nextAcctId = matchingAccounts[0]?.id || '';
+    const matchingContacts =
+      form.channel === 'WHATSAPP'
+        ? contacts.filter((c) => Boolean(c.phone))
+        : contacts.filter((c) => c.source === form.channel);
+    const fallbackContact = matchingContacts[0] || contacts[0];
+
+    setForm((f) => ({
+      ...f,
+      socialAccountId: nextAcctId,
+      contactId: fallbackContact?.id || f.contactId,
+    }));
+  }, [form.channel, allAccounts, contacts]);
 
   useEffect(() => {
     if (form.channel !== 'WHATSAPP' || !form.socialAccountId) {
@@ -90,6 +115,13 @@ export default function NewOutboundChatPage() {
       .catch(() => {});
   }, [form.channel, form.socialAccountId]);
 
+  const filteredContacts =
+    form.channel === 'WHATSAPP'
+      ? [...contacts].sort((a, b) => Number(Boolean(b.phone)) - Number(Boolean(a.phone)))
+      : [...contacts].sort(
+          (a, b) => Number(b.source === form.channel) - Number(a.source === form.channel)
+        );
+
   const selectedContact = contacts.find((c) => c.id === form.contactId);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -97,10 +129,28 @@ export default function NewOutboundChatPage() {
     setErrorMsg('');
     setSaving(true);
 
+    const payload =
+      recipientMode === 'NEW'
+        ? {
+            channel: form.channel,
+            socialAccountId: form.socialAccountId || null,
+            newContactName: form.newContactName,
+            newContactTarget: form.newContactTarget,
+            templateId: form.templateId || null,
+            body: form.body,
+          }
+        : {
+            channel: form.channel,
+            socialAccountId: form.socialAccountId || null,
+            contactId: form.contactId,
+            templateId: form.templateId || null,
+            body: form.body,
+          };
+
     const res = await fetch('/api/inbox/conversations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form),
+      body: JSON.stringify(payload),
     });
 
     const data = await res.json();
@@ -128,7 +178,7 @@ export default function NewOutboundChatPage() {
 
       <PageHeader
         title="Mulai Percakapan Baru"
-        description="Kirim pesan awal ke kontak CRM. Untuk WhatsApp Business (WABA), wajib menggunakan Template APPROVED."
+        description="Pilih channel pengirim terlebih dahulu, lalu pilih kontak CRM atau masukkan nomor/tujuan baru."
       />
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
@@ -141,35 +191,18 @@ export default function NewOutboundChatPage() {
 
           <Panel>
             <PanelHeader
-              title="Detail Percakapan Keluar"
+              title="1. Channel & Akun Pengirim"
               right={<MessageSquarePlus className="w-4 h-4 text-zinc-400" />}
             />
             <div className="p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
-                    Kontak Tujuan *
-                  </label>
-                  <SearchableSelect
-                    required
-                    options={contacts.map((c) => ({
-                      value: c.id,
-                      label: c.name,
-                      sublabel: c.phone || c.company || c.source,
-                    }))}
-                    value={form.contactId}
-                    onChange={(val) => setForm({ ...form, contactId: val })}
-                    placeholder="Cari & pilih kontak..."
-                    searchPlaceholder="Cari nama, nomor, atau perusahaan..."
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
-                    Channel Pengirim
+                    Pilih Platform Channel *
                   </label>
                   <select
                     value={form.channel}
-                    onChange={(e) => setForm({ ...form, channel: e.target.value })}
+                    onChange={(e) => setForm({ ...form, channel: e.target.value, templateId: '', body: '' })}
                     className="w-full h-9 bg-white border border-zinc-200 rounded-md px-3 text-[13px] text-zinc-900"
                   >
                     {CHANNELS.map((c) => (
@@ -177,56 +210,147 @@ export default function NewOutboundChatPage() {
                     ))}
                   </select>
                 </div>
-              </div>
 
-              {form.channel === 'WHATSAPP' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3.5">
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-700 mb-1.5">
-                      Akun WABA Pengirim *
-                    </label>
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+                    Akun Channel Pengirim
+                  </label>
+                  {channelAccounts.length > 0 ? (
                     <SearchableSelect
-                      required
-                      options={wabaAccounts.map((a) => ({
+                      options={channelAccounts.map((a) => ({
                         value: a.id,
                         label: `${a.displayName} (${a.handle})`,
                       }))}
                       value={form.socialAccountId}
                       onChange={(val) => setForm({ ...form, socialAccountId: val })}
-                      placeholder="Pilih akun WABA..."
+                      placeholder="Pilih akun pengirim..."
+                    />
+                  ) : (
+                    <div className="h-9 flex items-center px-3 rounded-md border border-dashed border-zinc-300 bg-zinc-50 text-[11px] text-zinc-500">
+                      Belum ada akun {form.channel} terhubung
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {form.channel !== 'WHATSAPP' && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-[11px] text-amber-900">
+                  <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Catatan platform: Untuk <strong>{form.channel}</strong>, API resmi umumnya hanya mengizinkan balasan setelah pelanggan mengirim DM/komentar terlebih dahulu. Untuk chat duluan ke nomor baru, gunakan <strong>WHATSAPP (WABA)</strong>.
+                  </span>
+                </div>
+              )}
+            </div>
+          </Panel>
+
+          <Panel>
+            <PanelHeader title="2. Tujuan Penerima & Pesan" />
+            <div className="p-5 space-y-4">
+              <div className="flex bg-zinc-100 border border-zinc-200 rounded-md p-0.5 w-full sm:w-80">
+                <button
+                  type="button"
+                  onClick={() => setRecipientMode('EXISTING')}
+                  className={`flex-1 h-7 text-[11px] font-medium rounded inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    recipientMode === 'EXISTING' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-500'
+                  }`}
+                >
+                  <Users className="w-3 h-3" /> Kontak CRM
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecipientMode('NEW')}
+                  className={`flex-1 h-7 text-[11px] font-medium rounded inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    recipientMode === 'NEW' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-500'
+                  }`}
+                >
+                  <UserPlus className="w-3 h-3" /> Nomor / Tujuan Baru
+                </button>
+              </div>
+
+              {recipientMode === 'EXISTING' ? (
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+                    Pilih Kontak Tujuan *
+                  </label>
+                  <SearchableSelect
+                    required
+                    options={filteredContacts.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                      sublabel:
+                        form.channel === 'WHATSAPP'
+                          ? c.phone || 'Belum ada nomor WA'
+                          : `${c.source}${c.company ? ` · ${c.company}` : ''}`,
+                    }))}
+                    value={form.contactId}
+                    onChange={(val) => setForm({ ...form, contactId: val })}
+                    placeholder="Cari & pilih kontak..."
+                    searchPlaceholder="Cari nama, nomor, atau perusahaan..."
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+                      Nama Penerima *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Contoh: Budi Santoso"
+                      value={form.newContactName}
+                      onChange={(e) => setForm({ ...form, newContactName: e.target.value })}
+                      className="w-full h-9 bg-white border border-zinc-200 rounded-md px-3 text-[13px] text-zinc-900"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-700 mb-1.5">
-                      Template WABA (Approved) *
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
+                      {form.channel === 'WHATSAPP'
+                        ? 'Nomor WhatsApp Tujuan *'
+                        : `Username / Handle ${form.channel} *`}
                     </label>
-                    <SearchableSelect
+                    <input
+                      type="text"
                       required
-                      options={wabaTemplates.map((t) => ({
-                        value: t.id,
-                        label: `${t.name} (${t.category})`,
-                      }))}
-                      value={form.templateId}
-                      onChange={(val) => {
-                        const tpl = wabaTemplates.find((t) => t.id === val);
-                        const previewBody = tpl
-                          ? [tpl.headerText, tpl.bodyText, tpl.footerText]
-                              .filter(Boolean)
-                              .join('\n\n')
-                          : '';
-                        setForm({ ...form, templateId: val, body: previewBody });
-                      }}
-                      placeholder="Pilih template WABA..."
+                      placeholder={
+                        form.channel === 'WHATSAPP' ? '+6281234567890' : '@username_client'
+                      }
+                      value={form.newContactTarget}
+                      onChange={(e) => setForm({ ...form, newContactTarget: e.target.value })}
+                      className="w-full h-9 bg-white border border-zinc-200 rounded-md px-3 font-mono text-[13px] text-zinc-900"
                     />
                   </div>
                 </div>
               )}
 
+              {form.channel === 'WHATSAPP' && (
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-700 mb-1.5">
+                    Template WABA (Approved) *
+                  </label>
+                  <SearchableSelect
+                    required
+                    options={wabaTemplates.map((t) => ({
+                      value: t.id,
+                      label: `${t.name} (${t.category})`,
+                    }))}
+                    value={form.templateId}
+                    onChange={(val) => {
+                      const tpl = wabaTemplates.find((t) => t.id === val);
+                      const previewBody = tpl
+                        ? [tpl.headerText, tpl.bodyText, tpl.footerText].filter(Boolean).join('\n\n')
+                        : '';
+                      setForm({ ...form, templateId: val, body: previewBody });
+                    }}
+                    placeholder="Pilih template WABA..."
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
-                  {form.channel === 'WHATSAPP'
-                    ? 'Pratinjau Pesan Template *'
-                    : 'Isi Pesan Awal *'}
+                  {form.channel === 'WHATSAPP' ? 'Pratinjau Pesan Template *' : 'Isi Pesan Awal *'}
                 </label>
                 <textarea
                   rows={4}
@@ -268,19 +392,33 @@ export default function NewOutboundChatPage() {
               <span className="text-zinc-500">Channel</span>
               <StatusBadge label={form.channel} tone="accent" />
             </div>
-            {selectedContact && (
+            {recipientMode === 'NEW' ? (
               <div className="pt-2 border-t border-zinc-100 space-y-1">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Kontak Tujuan
+                  Kontak Baru (Otomatis Disimpan ke CRM)
                 </div>
-                <div className="font-medium text-zinc-900">{selectedContact.name}</div>
+                <div className="font-medium text-zinc-900">
+                  {form.newContactName || 'Nama belum diisi'}
+                </div>
                 <div className="text-[11px] font-mono text-zinc-600">
-                  {selectedContact.phone || 'Belum ada nomor WA'}
-                </div>
-                <div className="text-[11px] text-zinc-500">
-                  {selectedContact.company || 'Personal'}
+                  {form.newContactTarget || 'Nomor/handle belum diisi'}
                 </div>
               </div>
+            ) : (
+              selectedContact && (
+                <div className="pt-2 border-t border-zinc-100 space-y-1">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Kontak Tujuan
+                  </div>
+                  <div className="font-medium text-zinc-900">{selectedContact.name}</div>
+                  <div className="text-[11px] font-mono text-zinc-600">
+                    {selectedContact.phone || 'Belum ada nomor WA'}
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    {selectedContact.company || 'Personal'}
+                  </div>
+                </div>
+              )
             )}
           </div>
         </Panel>

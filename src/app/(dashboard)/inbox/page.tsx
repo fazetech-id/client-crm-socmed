@@ -204,6 +204,10 @@ export default function InboxPage() {
   const [inboxMode, setInboxMode] = useState<'WHATSAPP_WEB' | 'TICKET'>('WHATSAPP_WEB');
   const [statusFilter, setStatusFilter] = useState<'OPEN' | 'RESOLVED' | 'ALL'>('ALL');
   const [channelFilter, setChannelFilter] = useState('');
+  const [socialAccountFilter, setSocialAccountFilter] = useState('');
+  const [channelAccounts, setChannelAccounts] = useState<
+    { id: string; displayName: string; handle: string; platform: string }[]
+  >([]);
   const [search, setSearch] = useState('');
 
   const [page, setPage] = useState(1);
@@ -298,6 +302,7 @@ export default function InboxPage() {
     const params = new URLSearchParams();
     params.set('status', statusFilter);
     if (channelFilter) params.set('channel', channelFilter);
+    if (socialAccountFilter) params.set('socialAccountId', socialAccountFilter);
     if (search.trim()) params.set('search', search.trim());
     params.set('page', String(targetPage));
     params.set('pageSize', '20');
@@ -305,6 +310,7 @@ export default function InboxPage() {
     const res = await fetch(`/api/inbox/conversations?${params.toString()}`);
     if (res.ok) {
       const data = await res.json();
+      if (data.accounts) setChannelAccounts(data.accounts);
       const incoming: ConversationSummary[] = data.conversations || [];
       setConversations((prev) => {
         if (!append) return incoming;
@@ -319,7 +325,7 @@ export default function InboxPage() {
       }
     }
     if (append) setLoadingMore(false);
-  }, [statusFilter, channelFilter, search, selectedId]);
+  }, [statusFilter, channelFilter, socialAccountFilter, search, selectedId]);
 
   const loadDetail = useCallback(async (convId: string) => {
     const res = await fetch(`/api/inbox/conversations/${convId}`);
@@ -558,7 +564,10 @@ export default function InboxPage() {
               </div>
               <select
                 value={channelFilter}
-                onChange={(e) => setChannelFilter(e.target.value)}
+                onChange={(e) => {
+                  setChannelFilter(e.target.value);
+                  setSocialAccountFilter('');
+                }}
                 className="h-7 bg-zinc-50 border border-zinc-200 rounded-md px-2 text-[11px] text-zinc-700"
               >
                 <option value="">All</option>
@@ -567,6 +576,22 @@ export default function InboxPage() {
                 ))}
               </select>
             </div>
+
+            {channelAccounts.length > 0 && (
+              <SearchableSelect
+                compact
+                options={channelAccounts
+                  .filter((a) => !channelFilter || a.platform === channelFilter)
+                  .map((a) => ({
+                    value: a.id,
+                    label: `${a.displayName || a.handle} (${a.platform})`,
+                  }))}
+                value={socialAccountFilter}
+                onChange={(val) => setSocialAccountFilter(val)}
+                emptyOptionLabel="Semua Akun Channel"
+                searchPlaceholder="Cari nama channel..."
+              />
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-zinc-100">
@@ -650,36 +675,36 @@ export default function InboxPage() {
           ) : (
             <>
               {/* Thread Header */}
-              <div className="h-14 px-4 bg-white border-b border-zinc-200 flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className="min-h-14 py-2 px-4 bg-white border-b border-zinc-200 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <UserAvatar name={detail.contact.name} avatarUrl={detail.contact.avatarUrl} size="md" tone="zinc" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span className="text-[13px] font-semibold text-zinc-950 truncate">
                         {detail.contact.name}
                       </span>
                       {detail.ticketNumber && (
-                        <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 shrink-0">
+                        <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-700 shrink-0 whitespace-nowrap">
                           #{detail.ticketNumber}
                         </span>
                       )}
-                      <StatusBadge
-                        label={
-                          detail.socialAccount
-                            ? `${detail.channel} · ${detail.socialAccount.displayName || detail.socialAccount.handle}`
-                            : detail.channel
-                        }
-                        tone="accent"
-                      />
                     </div>
-                    <div className="text-[11px] text-zinc-500 truncate">
-                      {detail.contact.company || 'Personal'} · {detail.messages.length} pesan
+                    <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 min-w-0">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 font-medium text-[10px] whitespace-nowrap truncate max-w-[190px]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+                        {detail.socialAccount
+                          ? `${detail.channel} · ${detail.socialAccount.displayName || detail.socialAccount.handle}`
+                          : detail.channel}
+                      </span>
+                      <span className="truncate">
+                        · {detail.contact.company || 'Personal'} · {detail.messages.length} pesan
+                      </span>
                     </div>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <div className="w-44">
+                  <div className="w-40">
                     <SearchableSelect
                       compact
                       options={team.map((u) => ({ value: u.id, label: u.name }))}
