@@ -43,15 +43,33 @@ export async function GET(
       socialAccount: {
         select: { id: true, displayName: true, handle: true, platform: true },
       },
-      assignee: { select: { id: true, name: true, role: true } },
+      assignee: { select: { id: true, name: true, role: true, avatarUrl: true } },
       messages: {
-        include: { sender: { select: { id: true, name: true } } },
+        include: { sender: { select: { id: true, name: true, avatarUrl: true } } },
         orderBy: { createdAt: 'asc' },
       },
     },
   });
 
-  return NextResponse.json({ conversation });
+  if (!conversation) {
+    return NextResponse.json({ error: 'Percakapan tidak ditemukan' }, { status: 404 });
+  }
+
+  let resolvedSocialAccount = conversation.socialAccount;
+  if (!resolvedSocialAccount) {
+    resolvedSocialAccount = await prisma.socialAccount.findFirst({
+      where: { platform: conversation.channel as never },
+      orderBy: [{ isConnected: 'desc' }, { createdAt: 'asc' }],
+      select: { id: true, displayName: true, handle: true, platform: true },
+    });
+  }
+
+  return NextResponse.json({
+    conversation: {
+      ...conversation,
+      socialAccount: resolvedSocialAccount,
+    },
+  });
 }
 
 export async function PATCH(

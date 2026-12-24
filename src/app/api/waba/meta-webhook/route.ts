@@ -6,6 +6,7 @@ import {
   sendMetaWabaText,
 } from '@/lib/waba/meta-client';
 import { MediaCategory } from '@/lib/storage';
+import { generateNextTicketNumber } from '@/lib/inbox/ticket';
 
 /**
  * Meta Cloud API Webhook Verification (GET)
@@ -238,6 +239,7 @@ export async function POST(req: NextRequest) {
               if (!conv) {
                 conv = await prisma.conversation.create({
                   data: {
+                    ticketNumber: await generateNextTicketNumber(),
                     contactId: contact.id,
                     socialAccountId: wabaAccount.id,
                     channel: 'WHATSAPP',
@@ -402,6 +404,7 @@ export async function POST(req: NextRequest) {
               if (!conv) {
                 conv = await prisma.conversation.create({
                   data: {
+                    ticketNumber: await generateNextTicketNumber(),
                     contactId: contact.id,
                     socialAccountId: wabaAccount.id,
                     channel: 'WHATSAPP',

@@ -439,26 +439,6 @@ export default function WabaHubPage() {
     if (res.ok) fetchOptIn();
   };
 
-  const handleSimulateWebhook = async () => {
-    const targetId =
-      selectedAccountId && selectedAccountId !== 'ALL'
-        ? selectedAccountId
-        : wabaAccounts[0]?.id;
-    if (!targetId) return;
-    const res = await fetch('/api/waba/webhooks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        socialAccountId: targetId,
-        eventType: 'MESSAGE_STATUS',
-        status: 'DELIVERED',
-        recipientPhone: '+6281288990011',
-        payloadSummary: `Simulasi delivery receipt Meta Cloud API (${new Date().toLocaleTimeString('id-ID')})`,
-      }),
-    });
-    if (res.ok) fetchWebhooks();
-  };
-
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!config) return;
@@ -1198,14 +1178,6 @@ export default function WabaHubPage() {
                   <option value="RECEIVED">RECEIVED</option>
                   <option value="FAILED">FAILED</option>
                 </select>
-                <button
-                  type="button"
-                  onClick={handleSimulateWebhook}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-700"
-                >
-                  <Webhook className="h-3.5 w-3.5" />
-                  Simulasikan Webhook
-                </button>
               </div>
             }
           />

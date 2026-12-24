@@ -3,10 +3,14 @@ import { z } from 'zod';
 import { ConversationStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
+import { getWabaCredentials, sendMetaWabaTemplate } from '@/lib/waba/meta-client';
+import { backfillMissingTicketNumbers, generateNextTicketNumber } from '@/lib/inbox/ticket';
 
 const createConversationSchema = z.object({
   contactId: z.string().min(1, 'Kontak wajib dipilih'),
-  channel: z.string().default('INSTAGRAM'),
+  channel: z.string().default('WHATSAPP'),
+  socialAccountId: z.string().optional().nullable(),
+  templateId: z.string().optional().nullable(),
   body: z.string().default(''),
   mediaUrl: z.string().optional().nullable(),
   mediaType: z.string().optional().nullable(),
@@ -17,6 +21,8 @@ const createConversationSchema = z.object({
 export async function GET(request: Request) {
   const session = await getSession();
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  await backfillMissingTicketNumbers();
 
   const { searchParams } = new URL(request.url);
   const status = searchParams.get('status') || 'ALL';
@@ -31,6 +37,7 @@ export async function GET(request: Request) {
     ...(search
       ? {
           OR: [
+            { ticketNumber: { contains: search } },
             { lastMessagePreview: { contains: search } },
             { contact: { name: { contains: search } } },
             { contact: { company: { contains: search } } },
@@ -39,28 +46,47 @@ export async function GET(request: Request) {
       : {}),
   };
 
-  const [total, conversations] = await Promise.all([
+  const [total, conversations, socialAccounts] = await Promise.all([
     prisma.conversation.count({ where }),
     prisma.conversation.findMany({
       where,
       include: {
         contact: {
-          select: { id: true, name: true, company: true, status: true, source: true },
+          select: { id: true, name: true, company: true, status: true, source: true, avatarUrl: true },
         },
         socialAccount: {
           select: { id: true, displayName: true, handle: true, platform: true },
         },
-        assignee: { select: { id: true, name: true } },
+        assignee: { select: { id: true, name: true, avatarUrl: true } },
         _count: { select: { messages: true } },
       },
       orderBy: { lastMessageAt: 'desc' },
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
+    prisma.socialAccount.findMany({
+      orderBy: [{ isConnected: 'desc' }, { createdAt: 'asc' }],
+      select: { id: true, displayName: true, handle: true, platform: true },
+    }),
   ]);
 
+  const fallbackByPlatform = new Map<
+    string,
+    { id: string; displayName: string; handle: string; platform: string }
+  >();
+  for (const acc of socialAccounts) {
+    if (!fallbackByPlatform.has(acc.platform)) {
+      fallbackByPlatform.set(acc.platform, acc);
+    }
+  }
+
+  const enrichedConversations = conversations.map((c) => ({
+    ...c,
+    socialAccount: c.socialAccount || fallbackByPlatform.get(c.channel) || null,
+  }));
+
   return NextResponse.json({
-    conversations,
+    conversations: enrichedConversations,
     meta: {
       page,
       pageSize,
@@ -88,41 +114,158 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Kontak tidak ditemukan' }, { status: 404 });
   }
 
-  const preview = parsed.data.body.trim()
-    ? parsed.data.body.slice(0, 140)
+  let resolvedSocialAccountId: string | null = parsed.data.socialAccountId || null;
+  let messageBody = parsed.data.body;
+  let externalMessageId: string | null = null;
+  let deliveryStatus = 'SENT';
+
+  if (parsed.data.channel === 'WHATSAPP') {
+    if (!contact.phone) {
+      return NextResponse.json(
+        { error: 'Kontak ini belum memiliki nomor WhatsApp.' },
+        { status: 400 }
+      );
+    }
+    if (!parsed.data.templateId) {
+      return NextResponse.json(
+        {
+          error:
+            'Untuk memulai chat WhatsApp duluan ke client, wajib memilih Template WABA berstatus APPROVED.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const template = await prisma.wabaTemplate.findUnique({
+      where: { id: parsed.data.templateId },
+    });
+    if (!template || template.status !== 'APPROVED') {
+      return NextResponse.json(
+        { error: 'Template WABA tidak ditemukan atau belum berstatus APPROVED.' },
+        { status: 400 }
+      );
+    }
+
+    resolvedSocialAccountId = resolvedSocialAccountId || template.socialAccountId;
+    const creds = await getWabaCredentials(resolvedSocialAccountId);
+    if (!creds?.phoneNumberId || !creds?.accessToken) {
+      return NextResponse.json(
+        {
+          error:
+            'Phone Number ID dan System User Permanent Token WABA belum lengkap di Channels & Adapters.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const sendRes = await sendMetaWabaTemplate({
+      phoneNumberId: creds.phoneNumberId,
+      accessToken: creds.accessToken,
+      to: contact.phone,
+      templateName: template.name,
+      languageCode: template.language,
+    });
+    if (!sendRes.ok) {
+      return NextResponse.json(
+        { error: sendRes.error || 'Gagal mengirim template WABA ke Meta.' },
+        { status: 400 }
+      );
+    }
+
+    externalMessageId = sendRes.messageId || null;
+    deliveryStatus = 'SENT';
+    if (!messageBody.trim()) {
+      messageBody = [template.headerText, template.bodyText, template.footerText]
+        .filter(Boolean)
+        .join('\n\n');
+    }
+  }
+
+  const preview = messageBody.trim()
+    ? messageBody.slice(0, 140)
     : parsed.data.fileName
     ? `📎 ${parsed.data.fileName}`
     : 'Media attachment';
 
-  const conversation = await prisma.conversation.create({
-    data: {
+  const existingConv = await prisma.conversation.findFirst({
+    where: {
       contactId: contact.id,
       channel: parsed.data.channel,
-      status: ConversationStatus.OPEN,
-      unreadCount: 1,
-      lastMessagePreview: preview,
-      lastMessageAt: new Date(),
-      assigneeId: session.id,
-      messages: {
-        create: {
-          direction: 'INBOUND',
-          body: parsed.data.body,
-          mediaUrl: parsed.data.mediaUrl || null,
-          mediaType: parsed.data.mediaType || null,
-          fileName: parsed.data.fileName || null,
-          fileSize: parsed.data.fileSize || null,
-          senderName: contact.name,
-        },
-      },
+      ...(resolvedSocialAccountId
+        ? { OR: [{ socialAccountId: resolvedSocialAccountId }, { socialAccountId: null }] }
+        : {}),
     },
-    include: {
-      contact: {
-        select: { id: true, name: true, company: true, status: true, source: true },
-      },
-      assignee: { select: { id: true, name: true } },
-      _count: { select: { messages: true } },
-    },
+    orderBy: { updatedAt: 'desc' },
   });
+
+  const conversation = existingConv
+    ? await prisma.conversation.update({
+        where: { id: existingConv.id },
+        data: {
+          socialAccountId: resolvedSocialAccountId ?? existingConv.socialAccountId,
+          status: ConversationStatus.OPEN,
+          lastMessagePreview: preview,
+          lastMessageAt: new Date(),
+          assigneeId: existingConv.assigneeId || session.id,
+          messages: {
+            create: {
+              direction: 'OUTBOUND',
+              body: messageBody,
+              mediaUrl: parsed.data.mediaUrl || null,
+              mediaType: parsed.data.mediaType || null,
+              fileName: parsed.data.fileName || null,
+              fileSize: parsed.data.fileSize || null,
+              externalMessageId,
+              deliveryStatus,
+              senderName: session.name,
+              senderId: session.id,
+            },
+          },
+        },
+        include: {
+          contact: {
+            select: { id: true, name: true, company: true, status: true, source: true, avatarUrl: true },
+          },
+          socialAccount: { select: { id: true, displayName: true, handle: true, platform: true } },
+          assignee: { select: { id: true, name: true, avatarUrl: true } },
+          _count: { select: { messages: true } },
+        },
+      })
+    : await prisma.conversation.create({
+        data: {
+          ticketNumber: await generateNextTicketNumber(),
+          contactId: contact.id,
+          socialAccountId: resolvedSocialAccountId,
+          channel: parsed.data.channel,
+          status: ConversationStatus.OPEN,
+          unreadCount: 0,
+          lastMessagePreview: preview,
+          lastMessageAt: new Date(),
+          assigneeId: session.id,
+          messages: {
+            create: {
+              direction: 'OUTBOUND',
+              body: messageBody,
+              mediaUrl: parsed.data.mediaUrl || null,
+              mediaType: parsed.data.mediaType || null,
+              fileName: parsed.data.fileName || null,
+              fileSize: parsed.data.fileSize || null,
+              externalMessageId,
+              deliveryStatus,
+              senderName: session.name,
+              senderId: session.id,
+            },
+          },
+        },
+        include: {
+          contact: {
+            select: { id: true, name: true, company: true, status: true, source: true, avatarUrl: true },
+          },
+          socialAccount: { select: { id: true, displayName: true, handle: true, platform: true } },
+          assignee: { select: { id: true, name: true, avatarUrl: true } },
+          _count: { select: { messages: true } },
+        },
+      });
 
   return NextResponse.json({ conversation }, { status: 201 });
 }

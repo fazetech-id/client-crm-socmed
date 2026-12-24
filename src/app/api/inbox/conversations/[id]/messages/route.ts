@@ -3,12 +3,13 @@ import { z } from 'zod';
 import { MessageDirection } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
-import { sendMetaWabaText } from '@/lib/waba/meta-client';
+import { sendMetaWabaTemplate, sendMetaWabaText } from '@/lib/waba/meta-client';
 
 const createMessageSchema = z.object({
   body: z.string().default(''),
   direction: z.nativeEnum(MessageDirection).default(MessageDirection.OUTBOUND),
   isInternalNote: z.boolean().default(false),
+  wabaTemplateId: z.string().optional().nullable(),
   mediaUrl: z.string().optional().nullable(),
   mediaType: z.string().optional().nullable(),
   fileName: z.string().optional().nullable(),
@@ -75,13 +76,31 @@ export async function POST(
         parsed.data.body.trim() ||
         (parsed.data.mediaUrl ? `${parsed.data.fileName || 'Lampiran'}: ${parsed.data.mediaUrl}` : '');
 
-      if (waAccount?.externalAccountId && liveToken && textToSend) {
-        const sendRes = await sendMetaWabaText({
-          phoneNumberId: waAccount.externalAccountId,
-          accessToken: liveToken,
-          to: conv.contact.phone,
-          body: textToSend,
-        });
+      if (waAccount?.externalAccountId && liveToken && (textToSend || parsed.data.wabaTemplateId)) {
+        let sendRes;
+        if (parsed.data.wabaTemplateId) {
+          const tpl = await prisma.wabaTemplate.findUnique({
+            where: { id: parsed.data.wabaTemplateId },
+          });
+          if (tpl && tpl.status === 'APPROVED') {
+            sendRes = await sendMetaWabaTemplate({
+              phoneNumberId: waAccount.externalAccountId,
+              accessToken: liveToken,
+              to: conv.contact.phone,
+              templateName: tpl.name,
+              languageCode: tpl.language,
+            });
+          } else {
+            sendRes = { mode: 'LIVE_META_API' as const, ok: false, error: 'Template WABA tidak valid atau belum APPROVED.' };
+          }
+        } else {
+          sendRes = await sendMetaWabaText({
+            phoneNumberId: waAccount.externalAccountId,
+            accessToken: liveToken,
+            to: conv.contact.phone,
+            body: textToSend,
+          });
+        }
         if (sendRes.ok) {
           externalMessageId = sendRes.messageId || null;
           deliveryStatus = 'SENT';

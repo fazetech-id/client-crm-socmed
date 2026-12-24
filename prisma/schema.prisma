@@ -104,6 +104,7 @@ model User {
   department    String?
   departmentId  String?
   departmentRef Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  avatarUrl     String?
   isActive      Boolean         @default(true)
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
@@ -119,11 +120,12 @@ model User {
 
 model Contact {
   id         String        @id @default(cuid())
-  name       String
-  email      String?
-  phone      String?
-  company    String?
-  status     ContactStatus @default(LEAD)
+  name            String
+  email           String?
+  phone           String?
+  company         String?
+  avatarUrl       String?
+  status          ContactStatus @default(LEAD)
   source     String        @default("OTHER")
   notes           String?
   wabaOptInStatus String        @default("OPT_IN")
@@ -290,6 +292,7 @@ enum MessageDirection {
 
 model Conversation {
   id                 String             @id @default(cuid())
+  ticketNumber       String?            @unique
   contactId          String
   contact            Contact            @relation(fields: [contactId], references: [id], onDelete: Cascade)
   socialAccountId    String?

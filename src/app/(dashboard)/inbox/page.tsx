@@ -36,6 +36,7 @@ import { SearchableSelect } from '@/components/ui/SearchableSelect';
 
 interface ConversationSummary {
   id: string;
+  ticketNumber?: string | null;
   channel: string;
   status: 'OPEN' | 'SNOOZED' | 'RESOLVED';
   unreadCount: number;
@@ -46,6 +47,7 @@ interface ConversationSummary {
     name: string;
     company: string | null;
     status: string;
+    avatarUrl?: string | null;
   };
   socialAccount?: {
     id: string;
@@ -53,7 +55,7 @@ interface ConversationSummary {
     handle: string;
     platform: string;
   } | null;
-  assignee: { id: string; name: string } | null;
+  assignee: { id: string; name: string; avatarUrl?: string | null } | null;
   _count: { messages: number };
 }
 
@@ -66,6 +68,7 @@ interface MessageItem {
   fileName: string | null;
   fileSize: number | null;
   senderName: string;
+  sender?: { id: string; name: string; avatarUrl?: string | null } | null;
   isInternalNote: boolean;
   deliveryStatus?: string;
   deliveryError?: string | null;
@@ -79,6 +82,50 @@ interface PendingAttachment {
   fileSize: number;
 }
 
+function UserAvatar({
+  name,
+  avatarUrl,
+  size = 'md',
+  tone = 'zinc',
+}: {
+  name: string;
+  avatarUrl?: string | null;
+  size?: 'sm' | 'md' | 'lg';
+  tone?: 'zinc' | 'indigo';
+}) {
+  const sizeClass =
+    size === 'sm' ? 'w-6 h-6 text-[10px]' : size === 'lg' ? 'w-9 h-9 text-xs' : 'w-8 h-8 text-[11px]';
+  const toneClass =
+    tone === 'indigo'
+      ? 'bg-indigo-100 text-indigo-700 border-indigo-200'
+      : 'bg-zinc-100 text-zinc-700 border-zinc-200';
+  const initials = (name || '?')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+
+  if (avatarUrl) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src={avatarUrl}
+        alt={name}
+        className={`${sizeClass} rounded-full object-cover border border-zinc-200 shrink-0`}
+      />
+    );
+  }
+
+  return (
+    <span
+      className={`${sizeClass} ${toneClass} rounded-full border font-semibold inline-flex items-center justify-center shrink-0`}
+    >
+      {initials || '?'}
+    </span>
+  );
+}
+
 function formatFileSize(bytes?: number | null): string {
   if (!bytes) return '';
   if (bytes < 1024) return `${bytes} B`;
@@ -88,6 +135,7 @@ function formatFileSize(bytes?: number | null): string {
 
 interface ConversationDetail {
   id: string;
+  ticketNumber?: string | null;
   channel: string;
   status: 'OPEN' | 'SNOOZED' | 'RESOLVED';
   assigneeId: string | null;
@@ -97,6 +145,7 @@ interface ConversationDetail {
     email: string | null;
     phone: string | null;
     company: string | null;
+    avatarUrl?: string | null;
     status: string;
     source: string;
     wabaOptInStatus?: string;
@@ -152,7 +201,8 @@ export default function InboxPage() {
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [team, setTeam] = useState<TeamOption[]>([]);
 
-  const [statusFilter, setStatusFilter] = useState<'OPEN' | 'RESOLVED' | 'ALL'>('OPEN');
+  const [inboxMode, setInboxMode] = useState<'WHATSAPP_WEB' | 'TICKET'>('WHATSAPP_WEB');
+  const [statusFilter, setStatusFilter] = useState<'OPEN' | 'RESOLVED' | 'ALL'>('ALL');
   const [channelFilter, setChannelFilter] = useState('');
   const [search, setSearch] = useState('');
 
@@ -161,7 +211,7 @@ export default function InboxPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [totalConversations, setTotalConversations] = useState(0);
 
-  const [composerMode, setComposerMode] = useState<'REPLY' | 'NOTE' | 'SIMULATE_INBOUND'>('REPLY');
+  const [composerMode, setComposerMode] = useState<'REPLY' | 'NOTE'>('REPLY');
   const [messageText, setMessageText] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [attachment, setAttachment] = useState<PendingAttachment | null>(null);
@@ -371,9 +421,13 @@ export default function InboxPage() {
     const payload =
       composerMode === 'NOTE'
         ? { body: messageText, direction: 'OUTBOUND', isInternalNote: true, ...attachment }
-        : composerMode === 'SIMULATE_INBOUND'
-        ? { body: messageText, direction: 'INBOUND', isInternalNote: false, ...attachment }
-        : { body: messageText, direction: 'OUTBOUND', isInternalNote: false, ...attachment };
+        : {
+            body: messageText,
+            direction: 'OUTBOUND',
+            isInternalNote: false,
+            wabaTemplateId: selectedWabaTplId || null,
+            ...attachment,
+          };
 
     const res = await fetch(`/api/inbox/conversations/${selectedId}/messages`, {
       method: 'POST',
@@ -383,6 +437,7 @@ export default function InboxPage() {
 
     if (res.ok) {
       setMessageText('');
+      setSelectedWabaTplId('');
       setAttachment(null);
       await Promise.all([loadDetail(selectedId), loadConversations(1, false)]);
     }
@@ -431,7 +486,7 @@ export default function InboxPage() {
               className="h-8 px-3 rounded-md bg-indigo-600 hover:bg-indigo-700 text-xs font-medium text-white inline-flex items-center gap-1.5 transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              Simulasi Chat Masuk
+              Percakapan Baru
             </Link>
           </>
         }
@@ -442,26 +497,60 @@ export default function InboxPage() {
         {/* Left Pane: Conversation Queue */}
         <div className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-zinc-200 flex flex-col min-h-0">
           <div className="p-3 border-b border-zinc-200 space-y-2.5">
+            {/* Dual View Mode Switcher: WhatsApp Web vs Ticket */}
             <div className="flex bg-zinc-100 border border-zinc-200 rounded-md p-0.5">
-              {(['OPEN', 'RESOLVED', 'ALL'] as const).map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setStatusFilter(tab)}
-                  className={`flex-1 h-7 text-[11px] font-medium rounded transition cursor-pointer ${
-                    statusFilter === tab ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-500 hover:text-zinc-900'
-                  }`}
-                >
-                  {tab === 'OPEN' ? 'Open' : tab === 'RESOLVED' ? 'Resolved' : 'All'}
-                </button>
-              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setInboxMode('WHATSAPP_WEB');
+                  setStatusFilter('ALL');
+                }}
+                className={`flex-1 h-7 text-[11px] font-semibold rounded transition cursor-pointer ${
+                  inboxMode === 'WHATSAPP_WEB'
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                WhatsApp Web
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInboxMode('TICKET');
+                  if (statusFilter === 'ALL') setStatusFilter('OPEN');
+                }}
+                className={`flex-1 h-7 text-[11px] font-semibold rounded transition cursor-pointer ${
+                  inboxMode === 'TICKET'
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'text-zinc-600 hover:text-zinc-900'
+                }`}
+              >
+                Mode Ticket
+              </button>
             </div>
+
+            {inboxMode === 'TICKET' && (
+              <div className="flex bg-zinc-100 border border-zinc-200 rounded-md p-0.5">
+                {(['OPEN', 'RESOLVED', 'ALL'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => setStatusFilter(tab)}
+                    className={`flex-1 h-7 text-[11px] font-medium rounded transition cursor-pointer ${
+                      statusFilter === tab ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-500 hover:text-zinc-900'
+                    }`}
+                  >
+                    {tab === 'OPEN' ? 'Open' : tab === 'RESOLVED' ? 'Resolved' : 'All'}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="flex gap-1.5">
               <div className="relative flex-1">
                 <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-2" />
                 <input
                   type="text"
-                  placeholder="Cari pesan..."
+                  placeholder="Cari pesan / #TCK..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="w-full h-7 bg-zinc-50 border border-zinc-200 rounded-md pl-8 pr-2 text-[11px] text-zinc-900 focus:outline-none focus:border-indigo-500"
@@ -496,33 +585,45 @@ export default function InboxPage() {
                       active ? 'bg-indigo-50/70 border-l-2 border-l-indigo-600' : 'hover:bg-zinc-50'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] font-semibold text-zinc-900 truncate">
-                        {conv.contact.name}
-                      </span>
-                      <span className="text-[10px] font-mono text-zinc-400 shrink-0">
-                        {new Date(conv.lastMessageAt).toLocaleTimeString('id-ID', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
+                    <div className="flex items-start gap-2.5">
+                      <UserAvatar name={conv.contact.name} avatarUrl={conv.contact.avatarUrl} size="md" tone="zinc" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] font-semibold text-zinc-900 truncate">
+                            {conv.contact.name}
+                          </span>
+                          <span className="text-[10px] font-mono text-zinc-400 shrink-0">
+                            {new Date(conv.lastMessageAt).toLocaleTimeString('id-ID', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 mt-1">
+                          <div className="flex items-center gap-1 min-w-0">
+                            {conv.ticketNumber && (
+                              <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 shrink-0">
+                                #{conv.ticketNumber}
+                              </span>
+                            )}
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 truncate max-w-[140px]">
+                              {conv.channel}
+                              {conv.socialAccount
+                                ? ` · ${conv.socialAccount.displayName || conv.socialAccount.handle}`
+                                : ''}
+                            </span>
+                          </div>
+                          {conv.unreadCount > 0 && (
+                            <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full bg-indigo-600 text-white">
+                              {conv.unreadCount}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-zinc-500 truncate mt-1.5">
+                          {conv.lastMessagePreview || 'Belum ada pesan'}
+                        </p>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between gap-2 mt-1">
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 truncate max-w-[190px]">
-                        {conv.channel}
-                        {conv.socialAccount
-                          ? ` · ${conv.socialAccount.displayName || conv.socialAccount.handle}`
-                          : ''}
-                      </span>
-                      {conv.unreadCount > 0 && (
-                        <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full bg-indigo-600 text-white">
-                          {conv.unreadCount}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-zinc-500 truncate mt-1.5">
-                      {conv.lastMessagePreview || 'Belum ada pesan'}
-                    </p>
                   </button>
                 );
               })
@@ -550,22 +651,30 @@ export default function InboxPage() {
             <>
               {/* Thread Header */}
               <div className="h-14 px-4 bg-white border-b border-zinc-200 flex items-center justify-between gap-3 shrink-0">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-zinc-950 truncate">
-                      {detail.contact.name}
-                    </span>
-                    <StatusBadge
-                      label={
-                        detail.socialAccount
-                          ? `${detail.channel} · ${detail.socialAccount.displayName || detail.socialAccount.handle}`
-                          : detail.channel
-                      }
-                      tone="accent"
-                    />
-                  </div>
-                  <div className="text-[11px] text-zinc-500 truncate">
-                    {detail.contact.company || 'Personal'} · {detail.messages.length} pesan
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <UserAvatar name={detail.contact.name} avatarUrl={detail.contact.avatarUrl} size="md" tone="zinc" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13px] font-semibold text-zinc-950 truncate">
+                        {detail.contact.name}
+                      </span>
+                      {detail.ticketNumber && (
+                        <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 shrink-0">
+                          #{detail.ticketNumber}
+                        </span>
+                      )}
+                      <StatusBadge
+                        label={
+                          detail.socialAccount
+                            ? `${detail.channel} · ${detail.socialAccount.displayName || detail.socialAccount.handle}`
+                            : detail.channel
+                        }
+                        tone="accent"
+                      />
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">
+                      {detail.contact.company || 'Personal'} · {detail.messages.length} pesan
+                    </div>
                   </div>
                 </div>
 
@@ -628,18 +737,28 @@ export default function InboxPage() {
                   }
 
                   const isOutbound = msg.direction === 'OUTBOUND';
+                  const msgAvatarUrl = isOutbound
+                    ? msg.sender?.avatarUrl || null
+                    : detail.contact.avatarUrl || null;
+                  const msgAvatarName = isOutbound
+                    ? msg.sender?.name || msg.senderName
+                    : detail.contact.name;
                   return (
                     <div
                       key={msg.id}
-                      className={`flex flex-col ${isOutbound ? 'items-end' : 'items-start'}`}
+                      className={`flex items-end gap-2 ${isOutbound ? 'justify-end' : 'justify-start'}`}
                     >
-                      <div
-                        className={`max-w-[78%] rounded-lg px-3.5 py-2.5 text-[12px] leading-relaxed space-y-2 ${
-                          isOutbound
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-white border border-zinc-200 text-zinc-900'
-                        }`}
-                      >
+                      {!isOutbound && (
+                        <UserAvatar name={msgAvatarName} avatarUrl={msgAvatarUrl} size="sm" tone="zinc" />
+                      )}
+                      <div className={`flex flex-col max-w-[78%] ${isOutbound ? 'items-end' : 'items-start'}`}>
+                        <div
+                          className={`rounded-lg px-3.5 py-2.5 text-[12px] leading-relaxed space-y-2 ${
+                            isOutbound
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-white border border-zinc-200 text-zinc-900'
+                          }`}
+                        >
                         {msg.mediaUrl && msg.mediaType === 'IMAGE' && (
                           <a href={msg.mediaUrl} target="_blank" rel="noreferrer" className="block">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -722,6 +841,10 @@ export default function InboxPage() {
                           );
                         })()}
                       </div>
+                      </div>
+                      {isOutbound && (
+                        <UserAvatar name={msgAvatarName} avatarUrl={msgAvatarUrl} size="sm" tone="indigo" />
+                      )}
                     </div>
                   );
                 })}
@@ -752,17 +875,6 @@ export default function InboxPage() {
                     }`}
                   >
                     <StickyNote className="w-3 h-3" /> Catatan Internal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setComposerMode('SIMULATE_INBOUND')}
-                    className={`h-6 px-2.5 rounded text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer ml-auto ${
-                      composerMode === 'SIMULATE_INBOUND'
-                        ? 'bg-zinc-900 text-white'
-                        : 'text-zinc-400 hover:text-zinc-700'
-                    }`}
-                  >
-                    Simulasi Chat Pelanggan
                   </button>
                 </div>
 
@@ -802,23 +914,35 @@ export default function InboxPage() {
                             )}
                           </div>
                           {wabaTemplates.length > 0 && (
-                            <div className="w-56">
-                              <SearchableSelect
-                                options={wabaTemplates.map((t) => ({
-                                  value: t.id,
-                                  label: `${t.name} (${t.category})`,
-                                }))}
-                                value={selectedWabaTplId}
-                                onChange={(val) => {
-                                  setSelectedWabaTplId(val);
-                                  const tpl = wabaTemplates.find((t) => t.id === val);
-                                  if (tpl) {
-                                    const parts = [tpl.headerText, tpl.bodyText, tpl.footerText].filter(Boolean);
-                                    setMessageText(parts.join('\n\n'));
-                                  }
-                                }}
-                                placeholder="Sisipkan Template WABA..."
-                              />
+                            <div className="flex items-center gap-1.5">
+                              <div className="w-56">
+                                <SearchableSelect
+                                  options={wabaTemplates.map((t) => ({
+                                    value: t.id,
+                                    label: `${t.name} (${t.category})`,
+                                  }))}
+                                  value={selectedWabaTplId}
+                                  onChange={(val) => {
+                                    setSelectedWabaTplId(val);
+                                    const tpl = wabaTemplates.find((t) => t.id === val);
+                                    if (tpl) {
+                                      const parts = [tpl.headerText, tpl.bodyText, tpl.footerText].filter(Boolean);
+                                      setMessageText(parts.join('\n\n'));
+                                    }
+                                  }}
+                                  placeholder="Kirim Template WABA..."
+                                />
+                              </div>
+                              {selectedWabaTplId && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedWabaTplId('')}
+                                  className="text-[10px] px-2 py-1 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                                  title="Batalkan mode template"
+                                >
+                                  Mode Template ×
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -904,8 +1028,6 @@ export default function InboxPage() {
                       ? 'Mengunggah file...'
                       : composerMode === 'NOTE'
                       ? 'Tulis catatan internal tim (tidak dikirim ke pelanggan)...'
-                      : composerMode === 'SIMULATE_INBOUND'
-                      ? 'Simulasikan balasan masuk dari pelanggan...'
                       : `Balas ke ${detail.contact.name} via ${detail.channel}...`
                   }
                   className={`w-full h-9 rounded-md px-3 text-[12px] border focus:outline-none ${
@@ -1050,8 +1172,13 @@ export default function InboxPage() {
                     Buka Profil <ArrowUpRight className="w-3 h-3" />
                   </Link>
                 </div>
-                <div className="text-sm font-semibold text-zinc-950">{detail.contact.name}</div>
-                <StatusBadge label={detail.contact.status} tone="info" />
+                <div className="flex items-center gap-2.5 pt-1">
+                  <UserAvatar name={detail.contact.name} avatarUrl={detail.contact.avatarUrl} size="lg" tone="zinc" />
+                  <div>
+                    <div className="text-sm font-semibold text-zinc-950">{detail.contact.name}</div>
+                    <StatusBadge label={detail.contact.status} tone="info" />
+                  </div>
+                </div>
 
                 <div className="space-y-1.5 pt-2 text-[11px] text-zinc-600">
                   {detail.contact.company && (

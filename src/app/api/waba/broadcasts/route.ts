@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getSession, hasPermission } from '@/lib/auth';
 import { recordAuditLog } from '@/lib/audit';
 import { getWabaCredentials, sendMetaWabaTemplate } from '@/lib/waba/meta-client';
+import { generateNextTicketNumber } from '@/lib/inbox/ticket';
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
@@ -182,21 +183,73 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Send real WhatsApp templates in batches of 10
+      // Send real WhatsApp templates in batches of 10 and log to each contact's Inbox timeline
+      const templatePreview =
+        [template.headerText, template.bodyText, template.footerText].filter(Boolean).join('\n\n') ||
+        `[Broadcast Template: ${template.name}]`;
+
       for (let i = 0; i < recipients.length; i += 10) {
         const batch = recipients.slice(i, i + 10);
         const results = await Promise.all(
-          batch.map((c) =>
-            c.phone
-              ? sendMetaWabaTemplate({
+          batch.map(async (c) => {
+            const res = c.phone
+              ? await sendMetaWabaTemplate({
                   phoneNumberId: creds.phoneNumberId,
                   accessToken: creds.accessToken,
                   to: c.phone,
                   templateName: template.name,
                   languageCode: template.language,
                 })
-              : Promise.resolve({ mode: 'LIVE_META_API' as const, ok: false })
-          )
+              : { mode: 'LIVE_META_API' as const, ok: false, messageId: undefined, error: 'Nomor kosong' };
+
+            // Record broadcast message directly in the contact's WhatsApp Inbox conversation
+            let conv = await prisma.conversation.findFirst({
+              where: {
+                contactId: c.id,
+                channel: 'WHATSAPP',
+                OR: [{ socialAccountId: template.socialAccountId }, { socialAccountId: null }],
+              },
+              orderBy: { updatedAt: 'desc' },
+            });
+            if (!conv) {
+              conv = await prisma.conversation.create({
+                data: {
+                  ticketNumber: await generateNextTicketNumber(),
+                  contactId: c.id,
+                  socialAccountId: template.socialAccountId,
+                  channel: 'WHATSAPP',
+                  status: 'OPEN',
+                  unreadCount: 0,
+                  lastMessagePreview: `📢 ${templatePreview.slice(0, 120)}`,
+                  lastMessageAt: new Date(),
+                },
+              });
+            } else {
+              await prisma.conversation.update({
+                where: { id: conv.id },
+                data: {
+                  socialAccountId: template.socialAccountId,
+                  lastMessagePreview: `📢 ${templatePreview.slice(0, 120)}`,
+                  lastMessageAt: new Date(),
+                },
+              });
+            }
+
+            await prisma.message.create({
+              data: {
+                conversationId: conv.id,
+                direction: 'OUTBOUND',
+                body: templatePreview,
+                senderName: `Broadcast: ${name}`,
+                senderId: session.id,
+                externalMessageId: res.messageId || null,
+                deliveryStatus: res.ok ? 'SENT' : 'FAILED',
+                deliveryError: res.ok ? null : res.error || 'Gagal kirim broadcast',
+              },
+            });
+
+            return res;
+          })
         );
         for (const r of results) {
           if (r.ok) sentCount += 1;

@@ -97,7 +97,7 @@ export default function SocialPostDetailPage() {
         setSyncMsg(
           json.mode === 'LIVE_API'
             ? 'Statistik postingan berhasil disinkronkan dari API platform.'
-            : 'Statistik postingan diperbarui (mode simulasi lokal).'
+            : 'Belum ada kredensial API live untuk memperbarui statistik postingan ini.'
         );
       }
     } finally {
