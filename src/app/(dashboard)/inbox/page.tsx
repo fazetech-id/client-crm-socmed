@@ -47,6 +47,12 @@ interface ConversationSummary {
     company: string | null;
     status: string;
   };
+  socialAccount?: {
+    id: string;
+    displayName: string;
+    handle: string;
+    platform: string;
+  } | null;
   assignee: { id: string; name: string } | null;
   _count: { messages: number };
 }
@@ -97,6 +103,12 @@ interface ConversationDetail {
     tags: { tag: { id: string; name: string; color: string } }[];
     deals: { id: string; title: string; value: number; stage: string }[];
   };
+  socialAccount?: {
+    id: string;
+    displayName: string;
+    handle: string;
+    platform: string;
+  } | null;
   assignee: { id: string; name: string } | null;
   messages: MessageItem[];
 }
@@ -160,6 +172,9 @@ export default function InboxPage() {
     { id: string; name: string; category: string; headerText: string | null; bodyText: string; footerText: string | null }[]
   >([]);
   const [selectedWabaTplId, setSelectedWabaTplId] = useState('');
+  const [allTags, setAllTags] = useState<{ id: string; name: string; color: string }[]>([]);
+  const [newTagName, setNewTagName] = useState('');
+  const [savingTag, setSavingTag] = useState(false);
 
   useEffect(() => {
     fetch('/api/waba/templates?status=APPROVED')
@@ -168,7 +183,58 @@ export default function InboxPage() {
         if (json?.data) setWabaTemplates(json.data);
       })
       .catch(() => {});
+    fetch('/api/crm/tags')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (json?.tags) setAllTags(json.tags);
+      })
+      .catch(() => {});
   }, []);
+
+  async function updateContactTags(nextTagIds: string[]) {
+    if (!detail) return;
+    setSavingTag(true);
+    try {
+      const res = await fetch(`/api/crm/contacts/${detail.contact.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tagIds: nextTagIds }),
+      });
+      if (res.ok) {
+        await loadDetail(detail.id);
+      }
+    } finally {
+      setSavingTag(false);
+    }
+  }
+
+  async function handleCreateAndAttachTag(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = newTagName.trim();
+    if (!trimmed || !detail) return;
+    setSavingTag(true);
+    try {
+      const res = await fetch('/api/crm/tags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmed, color: '#4f46e5' }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const created = json.tag as { id: string; name: string; color: string };
+        setAllTags((prev) =>
+          prev.some((t) => t.id === created.id) ? prev : [...prev, created]
+        );
+        setNewTagName('');
+        const currentIds = detail.contact.tags.map((t) => t.tag.id);
+        if (!currentIds.includes(created.id)) {
+          await updateContactTags([...currentIds, created.id]);
+        }
+      }
+    } finally {
+      setSavingTag(false);
+    }
+  }
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -442,8 +508,11 @@ export default function InboxPage() {
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 mt-1">
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-600">
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 truncate max-w-[190px]">
                         {conv.channel}
+                        {conv.socialAccount
+                          ? ` · ${conv.socialAccount.displayName || conv.socialAccount.handle}`
+                          : ''}
                       </span>
                       {conv.unreadCount > 0 && (
                         <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full bg-indigo-600 text-white">
@@ -486,7 +555,14 @@ export default function InboxPage() {
                     <span className="text-[13px] font-semibold text-zinc-950 truncate">
                       {detail.contact.name}
                     </span>
-                    <StatusBadge label={detail.channel} tone="accent" />
+                    <StatusBadge
+                      label={
+                        detail.socialAccount
+                          ? `${detail.channel} · ${detail.socialAccount.displayName || detail.socialAccount.handle}`
+                          : detail.channel
+                      }
+                      tone="accent"
+                    />
                   </div>
                   <div className="text-[11px] text-zinc-500 truncate">
                     {detail.contact.company || 'Personal'} · {detail.messages.length} pesan
@@ -1014,18 +1090,18 @@ export default function InboxPage() {
                 </div>
               </div>
 
-              <div className="p-4 space-y-2">
+              <div className="p-4 space-y-2.5">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                   Tags
                 </div>
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1.5">
                   {detail.contact.tags.length === 0 ? (
                     <span className="text-[11px] text-zinc-400">Tidak ada tag</span>
                   ) : (
                     detail.contact.tags.map(({ tag }) => (
                       <span
                         key={tag.id}
-                        className="text-[10px] font-medium px-1.5 py-0.5 rounded border"
+                        className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded border"
                         style={{
                           borderColor: `${tag.color}40`,
                           backgroundColor: `${tag.color}12`,
@@ -1033,10 +1109,59 @@ export default function InboxPage() {
                         }}
                       >
                         {tag.name}
+                        <button
+                          type="button"
+                          disabled={savingTag}
+                          onClick={() =>
+                            updateContactTags(
+                              detail.contact.tags
+                                .map((t) => t.tag.id)
+                                .filter((id) => id !== tag.id)
+                            )
+                          }
+                          className="hover:opacity-70 cursor-pointer"
+                          title="Hapus tag"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
                       </span>
                     ))
                   )}
                 </div>
+
+                {allTags.filter((t) => !detail.contact.tags.some((ct) => ct.tag.id === t.id)).length > 0 && (
+                  <SearchableSelect
+                    compact
+                    options={allTags
+                      .filter((t) => !detail.contact.tags.some((ct) => ct.tag.id === t.id))
+                      .map((t) => ({ value: t.id, label: t.name }))}
+                    value=""
+                    onChange={(tagId) => {
+                      if (!tagId) return;
+                      const currentIds = detail.contact.tags.map((t) => t.tag.id);
+                      updateContactTags([...currentIds, tagId]);
+                    }}
+                    placeholder="+ Tambah tag yang ada..."
+                    searchPlaceholder="Cari tag..."
+                  />
+                )}
+
+                <form onSubmit={handleCreateAndAttachTag} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newTagName}
+                    onChange={(e) => setNewTagName(e.target.value)}
+                    placeholder="Buat tag baru..."
+                    className="h-7 flex-1 rounded border border-zinc-200 bg-zinc-50 px-2 text-[11px] text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingTag || !newTagName.trim()}
+                    className="h-7 px-2.5 rounded bg-zinc-900 text-[10px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                  >
+                    Tambah
+                  </button>
+                </form>
               </div>
 
               <div className="p-4 space-y-2.5">

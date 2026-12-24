@@ -47,6 +47,9 @@ export async function GET(request: Request) {
         contact: {
           select: { id: true, name: true, company: true, status: true, source: true },
         },
+        socialAccount: {
+          select: { id: true, displayName: true, handle: true, platform: true },
+        },
         assignee: { select: { id: true, name: true } },
         _count: { select: { messages: true } },
       },

@@ -40,6 +40,9 @@ export async function GET(
           deals: { orderBy: { createdAt: 'desc' }, take: 5 },
         },
       },
+      socialAccount: {
+        select: { id: true, displayName: true, handle: true, platform: true },
+      },
       assignee: { select: { id: true, name: true, role: true } },
       messages: {
         include: { sender: { select: { id: true, name: true } } },

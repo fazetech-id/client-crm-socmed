@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getWabaCredentials, sendMetaWabaText } from '@/lib/waba/meta-client';
+import {
+  downloadMetaWabaMedia,
+  getWabaCredentials,
+  sendMetaWabaText,
+} from '@/lib/waba/meta-client';
+import { MediaCategory } from '@/lib/storage';
 
 /**
  * Meta Cloud API Webhook Verification (GET)
@@ -75,9 +80,9 @@ export async function POST(req: NextRequest) {
 
         let wabaAccount = phoneNumberId
           ? await prisma.socialAccount.findFirst({
-              where: { platform: 'WHATSAPP', externalAccountId: phoneNumberId },
-              select: { id: true },
-            })
+            where: { platform: 'WHATSAPP', externalAccountId: phoneNumberId },
+            select: { id: true },
+          })
           : null;
 
         // Fallback to first connected WHATSAPP account (important for Meta Dashboard "Test" webhooks which use dummy phone_number_id)
@@ -132,12 +137,57 @@ export async function POST(req: NextRequest) {
         const waContacts = Array.isArray(value?.contacts) ? value.contacts : [];
         for (const msg of messages) {
           const from = msg?.from ? String(msg.from) : '';
-          const textBody =
-            msg?.text?.body
-              ? String(msg.text.body)
-              : msg?.button?.text
-                ? String(msg.button.text)
-                : `[${String(msg?.type || 'pesan')}]`;
+          const msgType = String(msg?.type || 'text').toLowerCase();
+          const mediaPayload = msg?.[msgType] as
+            | { id?: string; caption?: string; filename?: string }
+            | undefined;
+
+          const textBody = msg?.text?.body
+            ? String(msg.text.body)
+            : msg?.button?.text
+              ? String(msg.button.text)
+              : mediaPayload?.caption
+                ? String(mediaPayload.caption)
+                : msgType === 'text'
+                  ? ''
+                  : `[${msgType}]`;
+
+          // Download inbound media (image, video, audio, document/pdf) from Meta Graph API
+          let savedMedia: {
+            mediaUrl: string;
+            mediaType: MediaCategory;
+            fileName: string;
+            fileSize: number;
+          } | null = null;
+          if (
+            mediaPayload?.id &&
+            ['image', 'video', 'audio', 'document', 'sticker'].includes(msgType)
+          ) {
+            const creds = await getWabaCredentials(wabaAccount.id);
+            if (creds?.accessToken) {
+              const expectedType: MediaCategory =
+                msgType === 'video'
+                  ? 'VIDEO'
+                  : msgType === 'audio'
+                    ? 'AUDIO'
+                    : msgType === 'document'
+                      ? 'DOCUMENT'
+                      : 'IMAGE';
+              savedMedia = await downloadMetaWabaMedia(
+                String(mediaPayload.id),
+                creds.accessToken,
+                mediaPayload.filename,
+                expectedType
+              );
+            }
+          }
+
+          const previewText =
+            textBody && !textBody.startsWith('[')
+              ? textBody.slice(0, 140)
+              : savedMedia
+                ? `📎 ${savedMedia.fileName}`
+                : textBody.slice(0, 140);
 
           await prisma.wabaWebhookLog.create({
             data: {
@@ -145,7 +195,7 @@ export async function POST(req: NextRequest) {
               eventType: 'INBOUND_MESSAGE',
               status: 'RECEIVED',
               recipientPhone: from || null,
-              payloadSummary: `Pesan masuk: "${textBody.slice(0, 120)}"`,
+              payloadSummary: `Pesan masuk: "${previewText.slice(0, 120)}"`,
             },
           });
 
@@ -178,17 +228,22 @@ export async function POST(req: NextRequest) {
 
             if (contact) {
               let conv = await prisma.conversation.findFirst({
-                where: { contactId: contact.id, channel: 'WHATSAPP' },
+                where: {
+                  contactId: contact.id,
+                  channel: 'WHATSAPP',
+                  OR: [{ socialAccountId: wabaAccount.id }, { socialAccountId: null }],
+                },
                 orderBy: { updatedAt: 'desc' },
               });
               if (!conv) {
                 conv = await prisma.conversation.create({
                   data: {
                     contactId: contact.id,
+                    socialAccountId: wabaAccount.id,
                     channel: 'WHATSAPP',
                     status: 'OPEN',
                     unreadCount: 1,
-                    lastMessagePreview: textBody.slice(0, 140),
+                    lastMessagePreview: previewText,
                     lastMessageAt: new Date(),
                   },
                 });
@@ -196,9 +251,10 @@ export async function POST(req: NextRequest) {
                 await prisma.conversation.update({
                   where: { id: conv.id },
                   data: {
+                    socialAccountId: wabaAccount.id,
                     status: 'OPEN',
                     unreadCount: { increment: 1 },
-                    lastMessagePreview: textBody.slice(0, 140),
+                    lastMessagePreview: previewText,
                     lastMessageAt: new Date(),
                   },
                 });
@@ -208,7 +264,11 @@ export async function POST(req: NextRequest) {
                 data: {
                   conversationId: conv.id,
                   direction: 'INBOUND',
-                  body: textBody,
+                  body: savedMedia && textBody === `[${msgType}]` ? '' : textBody,
+                  mediaUrl: savedMedia?.mediaUrl || null,
+                  mediaType: savedMedia?.mediaType || null,
+                  fileName: savedMedia?.fileName || null,
+                  fileSize: savedMedia?.fileSize || null,
                   senderName: profileName,
                 },
               });
@@ -283,6 +343,108 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        // Handle Meta WhatsApp Calling Webhook events (field: calls)
+        const calls = Array.isArray(value?.calls) ? value.calls : [];
+        for (const call of calls) {
+          const from = call?.from ? String(call.from) : '';
+          const callEvent = String(call?.event || call?.status || 'CALL').toUpperCase();
+          const durationSec = Number(call?.duration || 0);
+          const summaryText =
+            durationSec > 0
+              ? `📞 Panggilan WhatsApp (${callEvent}, ${durationSec} detik)`
+              : `📞 Panggilan WhatsApp (${callEvent})`;
+
+          await prisma.wabaWebhookLog.create({
+            data: {
+              socialAccountId: wabaAccount.id,
+              eventType: 'WHATSAPP_CALL',
+              status: callEvent,
+              recipientPhone: from || null,
+              payloadSummary: `${summaryText} dari ${from || 'Unknown'}`,
+            },
+          });
+
+          if (from) {
+            const profileName =
+              waContacts.find((c: { wa_id?: string; profile?: { name?: string } }) => c?.wa_id === from)
+                ?.profile?.name || from;
+
+            let contact = await prisma.contact.findFirst({
+              where: { phone: { contains: from.slice(-8) } },
+            });
+            if (!contact) {
+              const fallbackOwner = await prisma.user.findFirst({
+                where: { isActive: true },
+                orderBy: { createdAt: 'asc' },
+                select: { id: true },
+              });
+              if (fallbackOwner) {
+                contact = await prisma.contact.create({
+                  data: {
+                    name: profileName,
+                    phone: from.startsWith('+') ? from : `+${from}`,
+                    source: 'WHATSAPP',
+                    ownerId: fallbackOwner.id,
+                  },
+                });
+              }
+            }
+
+            if (contact) {
+              let conv = await prisma.conversation.findFirst({
+                where: {
+                  contactId: contact.id,
+                  channel: 'WHATSAPP',
+                  OR: [{ socialAccountId: wabaAccount.id }, { socialAccountId: null }],
+                },
+                orderBy: { updatedAt: 'desc' },
+              });
+              if (!conv) {
+                conv = await prisma.conversation.create({
+                  data: {
+                    contactId: contact.id,
+                    socialAccountId: wabaAccount.id,
+                    channel: 'WHATSAPP',
+                    status: 'OPEN',
+                    unreadCount: 1,
+                    lastMessagePreview: summaryText,
+                    lastMessageAt: new Date(),
+                  },
+                });
+              } else {
+                await prisma.conversation.update({
+                  where: { id: conv.id },
+                  data: {
+                    socialAccountId: wabaAccount.id,
+                    status: 'OPEN',
+                    unreadCount: { increment: 1 },
+                    lastMessagePreview: summaryText,
+                    lastMessageAt: new Date(),
+                  },
+                });
+              }
+
+              await prisma.message.create({
+                data: {
+                  conversationId: conv.id,
+                  direction: 'INBOUND',
+                  body: summaryText,
+                  senderName: profileName,
+                },
+              });
+
+              await prisma.activity.create({
+                data: {
+                  type: 'CALL',
+                  description: `${summaryText} (${from})`,
+                  contactId: contact.id,
+                  userId: contact.ownerId,
+                },
+              });
+            }
+          }
+        }
+
         // Handle Template Status & Category Updates from Meta
         const fieldName = String(change?.field || '');
         if (fieldName === 'message_template_status_update' && value?.message_template_name) {
@@ -315,7 +477,7 @@ export async function POST(req: NextRequest) {
               payloadSummary: `Kategori template "${tplName}" diubah Meta menjadi ${nextCategory}`,
             },
           });
-        } else if (statuses.length === 0 && messages.length === 0) {
+        } else if (statuses.length === 0 && messages.length === 0 && calls.length === 0) {
           await prisma.wabaWebhookLog.create({
             data: {
               socialAccountId: wabaAccount.id,

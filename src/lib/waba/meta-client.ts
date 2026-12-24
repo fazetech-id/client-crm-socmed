@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { MediaCategory, saveMediaFile } from '@/lib/storage';
 
 export interface MetaSendTemplateParams {
   phoneNumberId?: string | null;
@@ -440,5 +441,63 @@ export async function updateMetaWabaBusinessProfile(
       ok: false,
       error: err instanceof Error ? err.message : 'Gagal memperbarui profil bisnis di Meta.',
     };
+  }
+}
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'video/3gpp': '3gp',
+  'audio/ogg': 'ogg',
+  'audio/mpeg': 'mp3',
+  'audio/aac': 'aac',
+  'audio/mp4': 'm4a',
+  'audio/amr': 'amr',
+  'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+};
+
+export async function downloadMetaWabaMedia(
+  mediaId: string,
+  accessToken: string,
+  fallbackName?: string,
+  expectedType?: MediaCategory
+): Promise<{
+  mediaUrl: string;
+  mediaType: MediaCategory;
+  fileName: string;
+  fileSize: number;
+} | null> {
+  try {
+    const metaRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(mediaId)}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+    if (!metaRes.ok) return null;
+    const metaJson = (await metaRes.json()) as { url?: string; mime_type?: string };
+    if (!metaJson.url) return null;
+
+    const fileRes = await fetch(metaJson.url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!fileRes.ok) return null;
+
+    const mimeType = (metaJson.mime_type || 'application/octet-stream').split(';')[0].trim();
+    const ext = MIME_TO_EXT[mimeType] || 'bin';
+    const fileName = fallbackName?.trim() || `waba-${mediaId.slice(-8)}.${ext}`;
+    const buffer = await fileRes.arrayBuffer();
+    const file = new File([buffer], fileName, { type: mimeType });
+
+    return await saveMediaFile(file, expectedType);
+  } catch (err) {
+    console.error('Failed to download Meta WABA media:', err);
+    return null;
   }
 }

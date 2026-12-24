@@ -232,6 +232,7 @@ model SocialAccount {
   wabaAutoReplies WabaAutoReplyRule[]
   wabaDrips      WabaDripSequence[]
   wabaWebhookLogs WabaWebhookLog[]
+  conversations   Conversation[]
 
   @@unique([platform, handle])
 }
@@ -291,6 +292,8 @@ model Conversation {
   id                 String             @id @default(cuid())
   contactId          String
   contact            Contact            @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  socialAccountId    String?
+  socialAccount      SocialAccount?     @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
   channel            String             @default("INSTAGRAM")
   status             ConversationStatus @default(OPEN)
   unreadCount        Int                @default(0)

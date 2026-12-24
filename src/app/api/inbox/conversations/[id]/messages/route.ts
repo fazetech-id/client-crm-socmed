@@ -34,7 +34,10 @@ export async function POST(
 
   const conv = await prisma.conversation.findUnique({
     where: { id },
-    include: { contact: { select: { name: true, phone: true } } },
+    include: {
+      contact: { select: { name: true, phone: true } },
+      socialAccount: { select: { id: true, externalAccountId: true, configJson: true } },
+    },
   });
   if (!conv) {
     return NextResponse.json({ error: 'Percakapan tidak ditemukan' }, { status: 404 });
@@ -51,11 +54,13 @@ export async function POST(
       deliveryStatus = 'FAILED';
       deliveryError = 'Kontak tidak memiliki nomor WhatsApp.';
     } else {
-      const waAccount = await prisma.socialAccount.findFirst({
-        where: { platform: 'WHATSAPP' },
-        orderBy: [{ isConnected: 'desc' }, { createdAt: 'asc' }],
-        select: { externalAccountId: true, configJson: true },
-      });
+      const waAccount =
+        conv.socialAccount ||
+        (await prisma.socialAccount.findFirst({
+          where: { platform: 'WHATSAPP' },
+          orderBy: [{ isConnected: 'desc' }, { createdAt: 'asc' }],
+          select: { id: true, externalAccountId: true, configJson: true },
+        }));
 
       let liveToken = '';
       if (waAccount?.configJson) {
