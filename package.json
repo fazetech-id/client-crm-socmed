@@ -7,10 +7,10 @@
     "postinstall": "node scripts/sync-prisma-provider.mjs && npx prisma generate",
     "prebuild": "node scripts/sync-prisma-provider.mjs && npx prisma generate",
     "build": "next build",
-    "start": "node scripts/sync-prisma-provider.mjs && npx prisma db push && npx prisma db seed && next start",
+    "start": "node scripts/sync-prisma-provider.mjs && npx prisma db push --accept-data-loss && npx prisma db seed && next start",
     "lint": "eslint",
     "test": "vitest run",
-    "db:sync": "node scripts/sync-prisma-provider.mjs && npx prisma generate && npx prisma db push"
+    "db:sync": "node scripts/sync-prisma-provider.mjs && npx prisma generate && npx prisma db push --accept-data-loss"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
