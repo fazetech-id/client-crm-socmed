@@ -67,9 +67,11 @@ export async function POST(req: NextRequest) {
           category: tpl.category,
           language: tpl.language,
           status: tpl.status,
+          headerFormat: tpl.headerFormat,
           headerText: tpl.headerText,
           bodyText: tpl.bodyText,
           footerText: tpl.footerText,
+          buttonType: tpl.buttonType,
           buttonLabel: tpl.buttonLabel,
         },
         create: {
@@ -78,9 +80,11 @@ export async function POST(req: NextRequest) {
           category: tpl.category,
           language: tpl.language,
           status: tpl.status,
+          headerFormat: tpl.headerFormat,
           headerText: tpl.headerText,
           bodyText: tpl.bodyText,
           footerText: tpl.footerText,
+          buttonType: tpl.buttonType,
           buttonLabel: tpl.buttonLabel,
         },
       });

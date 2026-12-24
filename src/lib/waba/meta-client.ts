@@ -7,6 +7,8 @@ export interface MetaSendTemplateParams {
   to: string;
   templateName: string;
   languageCode: string;
+  category?: string;
+  buttonType?: string;
   bodyVariables?: Array<{ name: string; value: string }>;
   headerMedia?: {
     mediaUrl: string;
@@ -64,6 +66,20 @@ export async function sendMetaWabaTemplate(
             : { type: 'text', parameter_name: v.name, text: v.value }
         ),
       });
+
+      if (
+        (params.category === 'AUTHENTICATION' ||
+          params.buttonType === 'OTP' ||
+          params.buttonType === 'COPY_CODE') &&
+        params.bodyVariables[0]?.value
+      ) {
+        components.push({
+          type: 'button',
+          sub_type: 'url',
+          index: '0',
+          parameters: [{ type: 'text', text: params.bodyVariables[0].value }],
+        });
+      }
     }
 
     const templatePayload: Record<string, unknown> = {
@@ -270,9 +286,11 @@ export interface MetaTemplateParsed {
   category: string;
   language: string;
   status: string;
+  headerFormat: string;
   headerText: string | null;
   bodyText: string;
   footerText: string | null;
+  buttonType: string;
   buttonLabel: string | null;
 }
 
@@ -299,7 +317,8 @@ export async function syncMetaWabaTemplates(wabaId: string, accessToken: string)
           type?: string;
           format?: string;
           text?: string;
-          buttons?: Array<{ text?: string }>;
+          code_expiration_minutes?: number;
+          buttons?: Array<{ type?: string; text?: string }>;
         }>;
       }>;
       error?: { message?: string };
@@ -315,16 +334,37 @@ export async function syncMetaWabaTemplates(wabaId: string, accessToken: string)
       const body = comps.find((c) => c.type === 'BODY');
       const footer = comps.find((c) => c.type === 'FOOTER');
       const buttons = comps.find((c) => c.type === 'BUTTONS');
+      const category = String(t.category || 'MARKETING').toUpperCase();
+      const headerFormat = header?.format
+        ? String(header.format).toUpperCase()
+        : header?.text
+        ? 'TEXT'
+        : 'NONE';
+      const firstBtn = buttons?.buttons?.[0];
+      const buttonType = firstBtn?.type ? String(firstBtn.type).toUpperCase() : 'NONE';
+      const defaultAuthBody = '{{1}} adalah kode verifikasi Anda. Demi keamanan, jangan bagikan kode ini.';
+      const footerFallback =
+        footer?.text
+          ? String(footer.text)
+          : footer?.code_expiration_minutes
+          ? `Kode ini berlaku selama ${footer.code_expiration_minutes} menit.`
+          : null;
 
       return {
         name: String(t.name || '').trim(),
-        category: String(t.category || 'MARKETING').toUpperCase(),
+        category,
         language: String(t.language || 'id').toLowerCase(),
         status: String(t.status || 'PENDING').toUpperCase(),
+        headerFormat,
         headerText: header?.text ? String(header.text) : null,
-        bodyText: body?.text ? String(body.text) : '(Media / Interactive Template)',
-        footerText: footer?.text ? String(footer.text) : null,
-        buttonLabel: buttons?.buttons?.[0]?.text ? String(buttons.buttons[0].text) : null,
+        bodyText: body?.text
+          ? String(body.text)
+          : category === 'AUTHENTICATION'
+          ? defaultAuthBody
+          : '(Media / Interactive Template)',
+        footerText: footerFallback,
+        buttonType,
+        buttonLabel: firstBtn?.text ? String(firstBtn.text) : null,
       };
     });
 
@@ -345,25 +385,48 @@ export async function createMetaWabaTemplate(
     name: string;
     category: string;
     language: string;
+    headerFormat?: string;
     headerText?: string | null;
     bodyText: string;
     footerText?: string | null;
+    buttonType?: string;
     buttonLabel?: string | null;
+    codeExpirationMinutes?: number | null;
   }
 ): Promise<{ ok: boolean; status?: string; error?: string }> {
   const components: Record<string, unknown>[] = [];
-  if (tpl.headerText) {
-    components.push({ type: 'HEADER', format: 'TEXT', text: tpl.headerText });
-  }
-  components.push({ type: 'BODY', text: tpl.bodyText });
-  if (tpl.footerText) {
-    components.push({ type: 'FOOTER', text: tpl.footerText });
-  }
-  if (tpl.buttonLabel) {
+  if (tpl.category === 'AUTHENTICATION') {
+    components.push({ type: 'BODY', add_security_recommendation: true });
+    if (tpl.codeExpirationMinutes && tpl.codeExpirationMinutes > 0) {
+      components.push({ type: 'FOOTER', code_expiration_minutes: tpl.codeExpirationMinutes });
+    }
     components.push({
       type: 'BUTTONS',
-      buttons: [{ type: 'QUICK_REPLY', text: tpl.buttonLabel }],
+      buttons: [
+        {
+          type: 'OTP',
+          otp_type: 'COPY_CODE',
+          text: tpl.buttonLabel || 'Salin Kode',
+        },
+      ],
     });
+  } else {
+    const hFmt = (tpl.headerFormat || (tpl.headerText ? 'TEXT' : 'NONE')).toUpperCase();
+    if (hFmt === 'TEXT' && tpl.headerText) {
+      components.push({ type: 'HEADER', format: 'TEXT', text: tpl.headerText });
+    } else if (hFmt === 'IMAGE' || hFmt === 'VIDEO' || hFmt === 'DOCUMENT') {
+      components.push({ type: 'HEADER', format: hFmt });
+    }
+    components.push({ type: 'BODY', text: tpl.bodyText });
+    if (tpl.footerText) {
+      components.push({ type: 'FOOTER', text: tpl.footerText });
+    }
+    if (tpl.buttonLabel) {
+      components.push({
+        type: 'BUTTONS',
+        buttons: [{ type: 'QUICK_REPLY', text: tpl.buttonLabel }],
+      });
+    }
   }
 
   try {

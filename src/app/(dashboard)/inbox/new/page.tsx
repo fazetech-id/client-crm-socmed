@@ -29,9 +29,11 @@ interface WabaTemplateOption {
   name: string;
   category: string;
   language: string;
+  headerFormat?: string;
   headerText: string | null;
   bodyText: string;
   footerText: string | null;
+  buttonType?: string;
 }
 
 const CHANNELS = ['WHATSAPP', 'INSTAGRAM', 'FACEBOOK', 'TIKTOK', 'THREADS', 'X', 'YOUTUBE'];
@@ -392,6 +394,7 @@ export default function NewOutboundChatPage() {
                       value={form.templateId}
                       onChange={(val) => {
                         const tpl = wabaTemplates.find((t) => t.id === val);
+                        setAttachment(null);
                         const vars = tpl
                           ? extractTemplateVariables(tpl.headerText, tpl.bodyText)
                           : [];
@@ -458,43 +461,59 @@ export default function NewOutboundChatPage() {
                     </div>
                   )}
 
-                  <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
-                      Lampiran Media Header (Opsional: Gambar, Video, atau Dokumen PDF)
-                    </label>
-                    {attachment ? (
-                      <div className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Paperclip className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                          <span className="font-medium text-zinc-800 truncate">{attachment.fileName}</span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700">
-                            {attachment.mediaType}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setAttachment(null)}
-                          className="text-zinc-400 hover:text-rose-600 cursor-pointer"
-                          title="Hapus lampiran"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <label className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-dashed border-zinc-300 bg-white hover:border-indigo-400 text-xs text-zinc-600 cursor-pointer">
-                        <Upload className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>{uploadingFile ? 'Mengunggah...' : 'Pilih Foto, Video, atau PDF'}</span>
-                        <input
-                          type="file"
-                          className="hidden"
-                          accept="image/*,video/*,application/pdf,.doc,.docx"
-                          disabled={uploadingFile}
-                          onChange={handleFileUpload}
-                        />
+                  {selectedTemplate && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(selectedTemplate.headerFormat || '') ? (
+                    <div>
+                      <label className="block text-[11px] font-medium text-zinc-700 mb-1.5">
+                        Lampiran Media Header ({selectedTemplate.headerFormat}) *
                       </label>
-                    )}
-                    {uploadError && <p className="text-[11px] text-rose-600 mt-1">{uploadError}</p>}
-                  </div>
+                      {attachment ? (
+                        <div className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Paperclip className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                            <span className="font-medium text-zinc-800 truncate">{attachment.fileName}</span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700">
+                              {attachment.mediaType}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setAttachment(null)}
+                            className="text-zinc-400 hover:text-rose-600 cursor-pointer"
+                            title="Hapus lampiran"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-dashed border-indigo-300 bg-indigo-50/30 hover:border-indigo-400 text-xs text-indigo-700 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>
+                            {uploadingFile
+                              ? 'Mengunggah...'
+                              : `Upload ${selectedTemplate.headerFormat} sesuai template`}
+                          </span>
+                          <input
+                            type="file"
+                            className="hidden"
+                            accept={
+                              selectedTemplate.headerFormat === 'IMAGE'
+                                ? 'image/*'
+                                : selectedTemplate.headerFormat === 'VIDEO'
+                                ? 'video/*'
+                                : 'application/pdf,.doc,.docx'
+                            }
+                            disabled={uploadingFile}
+                            onChange={handleFileUpload}
+                          />
+                        </label>
+                      )}
+                      {uploadError && <p className="text-[11px] text-rose-600 mt-1">{uploadError}</p>}
+                    </div>
+                  ) : selectedTemplate ? (
+                    <div className="text-[11px] text-zinc-500">
+                      Header template ini bertipe <span className="font-semibold text-zinc-700">{selectedTemplate.headerFormat || 'NONE'}</span> (tanpa lampiran media).
+                    </div>
+                  ) : null}
                 </div>
               )}
 

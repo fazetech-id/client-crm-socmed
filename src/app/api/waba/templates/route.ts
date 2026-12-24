@@ -83,10 +83,33 @@ export async function POST(req: NextRequest) {
     const category = String(body.category || 'MARKETING').toUpperCase();
     const language = String(body.language || 'id').toLowerCase();
     const status = String(body.status || 'APPROVED').toUpperCase();
-    const headerText = body.headerText ? String(body.headerText).trim() : null;
-    const bodyText = String(body.bodyText || '').trim();
-    const footerText = body.footerText ? String(body.footerText).trim() : null;
-    const buttonLabel = body.buttonLabel ? String(body.buttonLabel).trim() : null;
+    const isAuth = category === 'AUTHENTICATION';
+    const codeExpirationMinutes = body.codeExpirationMinutes
+      ? Math.min(90, Math.max(1, Number(body.codeExpirationMinutes) || 10))
+      : null;
+    const headerFormat = isAuth
+      ? 'NONE'
+      : String(body.headerFormat || (body.headerText ? 'TEXT' : 'NONE')).toUpperCase();
+    const headerText =
+      !isAuth && headerFormat === 'TEXT' && body.headerText
+        ? String(body.headerText).trim()
+        : null;
+    const bodyText = isAuth
+      ? '{{1}} adalah kode verifikasi Anda. Demi keamanan, jangan bagikan kode ini.'
+      : String(body.bodyText || '').trim();
+    const footerText = isAuth
+      ? codeExpirationMinutes
+        ? `Kode ini berlaku selama ${codeExpirationMinutes} menit.`
+        : null
+      : body.footerText
+      ? String(body.footerText).trim()
+      : null;
+    const buttonLabel = isAuth
+      ? String(body.buttonLabel || 'Salin Kode').trim()
+      : body.buttonLabel
+      ? String(body.buttonLabel).trim()
+      : null;
+    const buttonType = isAuth ? 'OTP' : buttonLabel ? 'QUICK_REPLY' : 'NONE';
 
     if (!rawName || !bodyText) {
       return NextResponse.json(
@@ -117,10 +140,13 @@ export async function POST(req: NextRequest) {
         name: rawName,
         category,
         language,
+        headerFormat,
         headerText,
         bodyText,
         footerText,
+        buttonType,
         buttonLabel,
+        codeExpirationMinutes,
       });
       if (!metaRes.ok) {
         return NextResponse.json(
@@ -138,9 +164,11 @@ export async function POST(req: NextRequest) {
         category,
         language,
         status: finalStatus,
+        headerFormat,
         headerText,
         bodyText,
         footerText,
+        buttonType,
         buttonLabel,
       },
     });

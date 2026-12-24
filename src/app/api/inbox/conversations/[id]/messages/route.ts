@@ -98,15 +98,18 @@ export async function POST(
           if (tpl && tpl.status === 'APPROVED') {
             const varNames = extractTemplateVariables(tpl.headerText, tpl.bodyText);
             const varMap = parsed.data.templateVariables || {};
+            const acceptsHeaderMedia = ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(tpl.headerFormat);
             sendRes = await sendMetaWabaTemplate({
               phoneNumberId: waAccount.externalAccountId,
               accessToken: liveToken,
               to: conv.contact.phone,
               templateName: tpl.name,
               languageCode: tpl.language,
+              category: tpl.category,
+              buttonType: tpl.buttonType,
               bodyVariables: varNames.map((name) => ({ name, value: varMap[name] ?? '' })),
               headerMedia:
-                publicMediaUrl && parsed.data.mediaType
+                acceptsHeaderMedia && publicMediaUrl && parsed.data.mediaType
                   ? {
                       mediaUrl: publicMediaUrl,
                       mediaType: parsed.data.mediaType as MediaCategory,

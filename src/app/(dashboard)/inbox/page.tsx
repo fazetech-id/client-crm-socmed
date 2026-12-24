@@ -224,7 +224,7 @@ export default function InboxPage() {
   const [uploadError, setUploadError] = useState('');
   const [sending, setSending] = useState(false);
   const [wabaTemplates, setWabaTemplates] = useState<
-    { id: string; name: string; category: string; headerText: string | null; bodyText: string; footerText: string | null }[]
+    { id: string; name: string; category: string; headerFormat?: string; headerText: string | null; bodyText: string; footerText: string | null }[]
   >([]);
   const [selectedWabaTplId, setSelectedWabaTplId] = useState('');
   const [templateVariables, setTemplateVariables] = useState<Record<string, string>>({});
@@ -992,10 +992,15 @@ export default function InboxPage() {
                     {selectedWabaTplId && (() => {
                       const activeTpl = wabaTemplates.find((t) => t.id === selectedWabaTplId);
                       const vars = activeTpl ? extractTemplateVariables(activeTpl.headerText, activeTpl.bodyText) : [];
-                      if (vars.length === 0) return null;
+                      const hFmt = activeTpl?.headerFormat || 'NONE';
+                      const needsMedia = ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(hFmt);
+                      if (vars.length === 0 && !activeTpl) return null;
                       return (
                         <div className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50/40 px-2.5 py-2">
-                          <span className="text-[10px] font-semibold text-indigo-700">Variabel Template:</span>
+                          <span className="text-[10px] font-semibold text-indigo-700">
+                            {needsMedia ? `Header wajib: ${hFmt} · ` : 'Teks-only (tanpa media header) · '}
+                            {vars.length > 0 ? 'Variabel Template:' : 'Siap kirim'}
+                          </span>
                           {vars.map((v) => (
                             <div key={v} className="flex items-center gap-1">
                               <span className="text-[10px] font-mono text-zinc-500">{`{{${v}}}`}</span>

@@ -226,14 +226,17 @@ export async function POST(request: Request) {
       };
     }
 
+    const acceptsHeaderMedia = ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(template.headerFormat);
     const sendRes = await sendMetaWabaTemplate({
       phoneNumberId: creds.phoneNumberId,
       accessToken: creds.accessToken,
       to: contact.phone,
       templateName: template.name,
       languageCode: template.language,
+      category: template.category,
+      buttonType: template.buttonType,
       bodyVariables,
-      headerMedia,
+      headerMedia: acceptsHeaderMedia ? headerMedia : null,
     });
     if (!sendRes.ok) {
       return NextResponse.json(

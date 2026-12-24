@@ -21,12 +21,14 @@ export default function NewWabaTemplatePage() {
   const [category, setCategory] = useState('MARKETING');
   const [language, setLanguage] = useState('id');
   const [status, setStatus] = useState('APPROVED');
+  const [headerFormat, setHeaderFormat] = useState('NONE');
   const [headerText, setHeaderText] = useState('');
   const [bodyText, setBodyText] = useState(
     'Halo {{1}}, terima kasih telah menghubungi tim kami. Ada yang bisa kami bantu hari ini?'
   );
   const [footerText, setFooterText] = useState('Balas STOP untuk berhenti menerima info');
   const [buttonLabel, setButtonLabel] = useState('Hubungi Tim Sales');
+  const [codeExpirationMinutes, setCodeExpirationMinutes] = useState('10');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,7 +61,8 @@ export default function NewWabaTemplatePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!sanitizedSlug || !bodyText.trim()) {
+    const isAuth = category === 'AUTHENTICATION';
+    if (!sanitizedSlug || (!isAuth && !bodyText.trim())) {
       setError('Nama template dan isi pesan wajib diisi.');
       return;
     }
@@ -75,10 +78,14 @@ export default function NewWabaTemplatePage() {
           category,
           language,
           status,
-          headerText: headerText.trim() || null,
-          bodyText: bodyText.trim(),
-          footerText: footerText.trim() || null,
+          headerFormat: isAuth ? 'NONE' : headerFormat,
+          headerText: !isAuth && headerFormat === 'TEXT' ? headerText.trim() || null : null,
+          bodyText: isAuth
+            ? '{{1}} adalah kode verifikasi Anda. Demi keamanan, jangan bagikan kode ini.'
+            : bodyText.trim(),
+          footerText: isAuth ? null : footerText.trim() || null,
           buttonLabel: buttonLabel.trim() || null,
+          codeExpirationMinutes: isAuth && codeExpirationMinutes ? Number(codeExpirationMinutes) : null,
         }),
       });
       const json = await res.json();
@@ -204,72 +211,143 @@ export default function NewWabaTemplatePage() {
               </div>
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                Header (Opsional)
-              </label>
-              <input
-                type="text"
-                value={headerText}
-                onChange={(e) => setHeaderText(e.target.value)}
-                placeholder="Judul singkat di bagian atas pesan"
-                className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-xs font-semibold text-zinc-700">Isi Pesan (Body) *</label>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-zinc-400">Sisipkan variabel:</span>
-                  {['{{nama_pelanggan}}', '{{no_order}}', '{{tanggal}}', '{{1}}', '{{2}}'].map((token) => (
-                    <button
-                      key={token}
-                      type="button"
-                      onClick={() => insertVariable(token)}
-                      className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[11px] font-medium text-zinc-700 hover:border-indigo-300 hover:text-indigo-600"
-                    >
-                      {token}
-                    </button>
-                  ))}
+            {category === 'AUTHENTICATION' ? (
+              <div className="space-y-4 rounded-lg border border-amber-200 bg-amber-50/60 p-4">
+                <div className="text-xs font-semibold text-amber-900">
+                  Format Resmi Meta Authentication (OTP)
+                </div>
+                <p className="text-[11px] leading-relaxed text-amber-800">
+                  Sesuai kebijakan Meta WhatsApp Cloud API, konten isi pesan dan disclaimer keamanan untuk kategori <strong>AUTHENTICATION</strong> dikelola langsung oleh Meta dan tidak dapat diubah bebas.
+                </p>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                      Masa Berlaku OTP (Menit, Opsional)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      value={codeExpirationMinutes}
+                      onChange={(e) => setCodeExpirationMinutes(e.target.value)}
+                      placeholder="10"
+                      className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                      Label Tombol Salin OTP
+                    </label>
+                    <input
+                      type="text"
+                      value={buttonLabel}
+                      onChange={(e) => setButtonLabel(e.target.value)}
+                      placeholder="Salin Kode"
+                      className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
-              <textarea
-                rows={5}
-                required
-                value={bodyText}
-                onChange={(e) => setBodyText(e.target.value)}
-                className="w-full rounded-lg border border-zinc-200 bg-white p-3 text-xs leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                      Tipe Header (Opsional)
+                    </label>
+                    <select
+                      value={headerFormat}
+                      onChange={(e) => setHeaderFormat(e.target.value)}
+                      className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-800 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="NONE">Tanpa Header (Teks Saja)</option>
+                      <option value="TEXT">TEXT (Judul Teks)</option>
+                      <option value="IMAGE">IMAGE (Gambar)</option>
+                      <option value="VIDEO">VIDEO (Video)</option>
+                      <option value="DOCUMENT">DOCUMENT (PDF / Dokumen)</option>
+                    </select>
+                  </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                  Footer (Opsional)
-                </label>
-                <input
-                  type="text"
-                  value={footerText}
-                  onChange={(e) => setFooterText(e.target.value)}
-                  placeholder="Catatan kecil di bawah pesan"
-                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
+                  {headerFormat === 'TEXT' && (
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                        Teks Header *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={60}
+                        value={headerText}
+                        onChange={(e) => setHeaderText(e.target.value)}
+                        placeholder="Judul singkat (maks 60 karakter)"
+                        className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                  Tombol CTA (Opsional)
-                </label>
-                <input
-                  type="text"
-                  value={buttonLabel}
-                  onChange={(e) => setButtonLabel(e.target.value)}
-                  placeholder="Contoh: Lihat Katalog"
-                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
-            </div>
+                {(headerFormat === 'IMAGE' || headerFormat === 'VIDEO' || headerFormat === 'DOCUMENT') && (
+                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 px-3.5 py-2.5 text-[11px] text-indigo-800">
+                    Header bertipe <strong>{headerFormat}</strong>: file media akan dilampirkan saat mengirim template dari Inbox atau Percakapan Baru.
+                  </div>
+                )}
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-700">Isi Pesan (Body) *</label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-zinc-400">Sisipkan variabel:</span>
+                      {['{{nama_pelanggan}}', '{{no_order}}', '{{tanggal}}', '{{1}}', '{{2}}'].map((token) => (
+                        <button
+                          key={token}
+                          type="button"
+                          onClick={() => insertVariable(token)}
+                          className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[11px] font-medium text-zinc-700 hover:border-indigo-300 hover:text-indigo-600"
+                        >
+                          {token}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={5}
+                    required
+                    value={bodyText}
+                    onChange={(e) => setBodyText(e.target.value)}
+                    className="w-full rounded-lg border border-zinc-200 bg-white p-3 text-xs leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                      Footer (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={footerText}
+                      onChange={(e) => setFooterText(e.target.value)}
+                      placeholder="Catatan kecil di bawah pesan"
+                      className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
+                      Tombol Quick Reply (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={buttonLabel}
+                      onChange={(e) => setButtonLabel(e.target.value)}
+                      placeholder="Contoh: Lihat Katalog"
+                      className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <div className="flex items-center justify-end gap-2.5 border-t border-zinc-100 pt-4">
               <Link
@@ -298,19 +376,35 @@ export default function NewWabaTemplatePage() {
           <div className="p-5">
             <div className="rounded-xl border border-zinc-200 bg-[#EFEAE2] p-4">
               <div className="max-w-sm rounded-xl rounded-tl-none bg-white p-3.5 shadow-xs">
-                {headerText.trim() && (
+                {category !== 'AUTHENTICATION' &&
+                  (headerFormat === 'IMAGE' || headerFormat === 'VIDEO' || headerFormat === 'DOCUMENT') && (
+                    <div className="mb-2 flex h-24 items-center justify-center rounded-lg border border-dashed border-zinc-300 bg-zinc-100 text-[11px] font-medium text-zinc-500">
+                      [ Header {headerFormat} ]
+                    </div>
+                  )}
+                {category !== 'AUTHENTICATION' && headerFormat === 'TEXT' && headerText.trim() && (
                   <div className="mb-1.5 text-xs font-bold text-zinc-900">{headerText}</div>
                 )}
                 <p className="whitespace-pre-line text-xs leading-relaxed text-zinc-800">
-                  {bodyText || 'Isi pesan template akan tampil di sini...'}
+                  {category === 'AUTHENTICATION'
+                    ? '{{1}} adalah kode verifikasi Anda. Demi keamanan, jangan bagikan kode ini.'
+                    : bodyText || 'Isi pesan template akan tampil di sini...'}
                 </p>
-                {footerText.trim() && (
-                  <div className="mt-2 text-[11px] text-zinc-400">{footerText}</div>
+                {category === 'AUTHENTICATION' ? (
+                  codeExpirationMinutes && (
+                    <div className="mt-2 text-[11px] text-zinc-400">
+                      Kode ini berlaku selama {codeExpirationMinutes} menit.
+                    </div>
+                  )
+                ) : (
+                  footerText.trim() && (
+                    <div className="mt-2 text-[11px] text-zinc-400">{footerText}</div>
+                  )
                 )}
                 <div className="mt-1.5 text-right text-[10px] text-zinc-400">10:42</div>
-                {buttonLabel.trim() && (
+                {(category === 'AUTHENTICATION' ? buttonLabel.trim() || 'Salin Kode' : buttonLabel.trim()) && (
                   <div className="mt-2.5 border-t border-zinc-100 pt-2 text-center text-xs font-semibold text-sky-600">
-                    {buttonLabel}
+                    {category === 'AUTHENTICATION' ? buttonLabel.trim() || 'Salin Kode' : buttonLabel}
                   </div>
                 )}
               </div>
