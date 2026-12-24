@@ -2,15 +2,14 @@ import { MetricSourceType, SocialPlatform } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 
 export interface LiveSyncResult {
-  mode: 'LIVE_API' | 'SIMULATED';
+  mode: 'LIVE_API' | 'FAILED';
   followersSynced: number;
   note: string;
 }
 
 /**
- * Attempts to fetch live follower/reach metrics from the platform API when
- * an unmasked token & externalAccountId are provided; otherwise refreshes
- * today's daily metric snapshot in local simulation mode.
+ * Fetches real follower/subscriber metrics from the platform API using the
+ * stored live token or API key. Never fabricates dummy 1,000-follower rows.
  */
 export async function syncSocialAccountLive(account: {
   id: string;
@@ -22,12 +21,6 @@ export async function syncSocialAccountLive(account: {
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
 
-  const latest = await prisma.socialMetricDaily.findFirst({
-    where: { accountId: account.id },
-    orderBy: { date: 'desc' },
-  });
-
-  // If live credentials are available in configJson (e.g., liveAccessToken or googleApiKey)
   let parsedConfig: Record<string, string> = {};
   try {
     if (account.configJson) parsedConfig = JSON.parse(account.configJson);
@@ -35,39 +28,141 @@ export async function syncSocialAccountLive(account: {
     parsedConfig = {};
   }
 
+  const liveToken = parsedConfig._liveToken?.trim() || '';
+  const extId = account.externalAccountId?.trim() || '';
   let liveFollowers: number | null = null;
-  let usedLiveApi = false;
+  let errorReason = '';
 
-  if (
-    account.platform === SocialPlatform.YOUTUBE &&
-    account.externalAccountId &&
-    parsedConfig.googleApiKey &&
-    !parsedConfig.googleApiKey.startsWith('••••')
-  ) {
-    try {
-      const res = await fetch(
-        `https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${encodeURIComponent(
-          account.externalAccountId
-        )}&key=${encodeURIComponent(parsedConfig.googleApiKey)}`
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const subCount = Number(json?.items?.[0]?.statistics?.subscriberCount);
-        if (!Number.isNaN(subCount) && subCount > 0) {
-          liveFollowers = subCount;
-          usedLiveApi = true;
+  try {
+    if (account.platform === SocialPlatform.YOUTUBE) {
+      const apiKey = parsedConfig.googleApiKey?.trim() || '';
+      if (extId && apiKey && !apiKey.startsWith('••••')) {
+        const res = await fetch(
+          `https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${encodeURIComponent(
+            extId
+          )}&key=${encodeURIComponent(apiKey)}`,
+          { signal: AbortSignal.timeout(8000) }
+        );
+        const json = (await res.json()) as {
+          items?: { statistics?: { subscriberCount?: string } }[];
+          error?: { message?: string };
+        };
+        if (res.ok && json.items?.[0]?.statistics?.subscriberCount) {
+          liveFollowers = Number(json.items[0].statistics.subscriberCount);
+        } else {
+          errorReason = json?.error?.message || 'Channel YouTube tidak ditemukan.';
         }
+      } else if (liveToken) {
+        const res = await fetch(
+          'https://www.googleapis.com/youtube/v3/channels?part=statistics&mine=true',
+          {
+            headers: { Authorization: `Bearer ${liveToken}` },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        const json = (await res.json()) as {
+          items?: { statistics?: { subscriberCount?: string } }[];
+          error?: { message?: string };
+        };
+        if (res.ok && json.items?.[0]?.statistics?.subscriberCount) {
+          liveFollowers = Number(json.items[0].statistics.subscriberCount);
+        } else {
+          errorReason = json?.error?.message || 'Token YouTube tidak valid.';
+        }
+      } else {
+        errorReason = 'Token / Google API Key belum tersedia.';
       }
-    } catch {
-      // Fallback to local sync
+    } else if (
+      account.platform === SocialPlatform.INSTAGRAM ||
+      account.platform === SocialPlatform.FACEBOOK
+    ) {
+      if (liveToken && extId) {
+        const field = account.platform === SocialPlatform.INSTAGRAM ? 'followers_count' : 'fan_count';
+        const res = await fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(extId)}?fields=${field}&access_token=${encodeURIComponent(liveToken)}`,
+          { signal: AbortSignal.timeout(8000) }
+        );
+        const json = (await res.json()) as Record<string, unknown> & {
+          error?: { message?: string };
+        };
+        if (res.ok && typeof json[field] === 'number') {
+          liveFollowers = Number(json[field]);
+        } else {
+          errorReason = json?.error?.message || 'Token / Account ID Meta tidak valid.';
+        }
+      } else {
+        errorReason = 'Token atau External Account ID Meta belum tersedia.';
+      }
+    } else if (account.platform === SocialPlatform.TIKTOK) {
+      if (liveToken) {
+        const res = await fetch(
+          'https://open.tiktokapis.com/v2/user/info/?fields=follower_count',
+          {
+            headers: { Authorization: `Bearer ${liveToken}` },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        const json = (await res.json()) as {
+          data?: { user?: { follower_count?: number } };
+          error?: { message?: string };
+        };
+        if (res.ok && typeof json.data?.user?.follower_count === 'number') {
+          liveFollowers = json.data.user.follower_count;
+        } else {
+          errorReason = json?.error?.message || 'Token TikTok tidak valid.';
+        }
+      } else {
+        errorReason = 'Token TikTok belum tersedia.';
+      }
+    } else if (account.platform === SocialPlatform.X) {
+      if (liveToken) {
+        const res = await fetch(
+          'https://api.twitter.com/2/users/me?user.fields=public_metrics',
+          {
+            headers: { Authorization: `Bearer ${liveToken}` },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        const json = (await res.json()) as {
+          data?: { public_metrics?: { followers_count?: number } };
+          detail?: string;
+        };
+        if (res.ok && typeof json.data?.public_metrics?.followers_count === 'number') {
+          liveFollowers = json.data.public_metrics.followers_count;
+        } else {
+          errorReason = json?.detail || 'Token X tidak valid.';
+        }
+      } else {
+        errorReason = 'Token X belum tersedia.';
+      }
+    } else {
+      errorReason = `Sinkronisasi metrik followers belum didukung untuk ${account.platform}.`;
     }
+  } catch {
+    errorReason = `Gagal terhubung ke API ${account.platform}.`;
   }
 
-  const baseFollowers = liveFollowers ?? (latest ? latest.followers + 18 : 1000);
-  const followersGained = latest ? Math.max(0, baseFollowers - latest.followers) : 18;
-  const reach = latest ? Math.round(latest.reach * 1.02) : 2500;
-  const impressions = Math.round(reach * 1.32);
-  const engagements = Math.round(reach * 0.045);
+  if (liveFollowers === null || Number.isNaN(liveFollowers)) {
+    const nextConfig = { ...parsedConfig, lastError: errorReason || 'Kredensial API tidak valid.' };
+    await prisma.socialAccount.update({
+      where: { id: account.id },
+      data: {
+        isConnected: false,
+        configJson: JSON.stringify(nextConfig),
+      },
+    });
+    return {
+      mode: 'FAILED',
+      followersSynced: 0,
+      note: errorReason || 'Sinkronisasi gagal: kredensial API tidak valid.',
+    };
+  }
+
+  const latest = await prisma.socialMetricDaily.findFirst({
+    where: { accountId: account.id },
+    orderBy: { date: 'desc' },
+  });
+  const followersGained = latest ? Math.max(0, liveFollowers - latest.followers) : 0;
 
   await prisma.socialMetricDaily.upsert({
     where: {
@@ -77,33 +172,34 @@ export async function syncSocialAccountLive(account: {
       },
     },
     update: {
-      followers: baseFollowers,
+      followers: liveFollowers,
       followersGained,
-      reach,
-      impressions,
-      engagements,
-      sourceType: usedLiveApi ? MetricSourceType.API : MetricSourceType.MOCK,
+      sourceType: MetricSourceType.API,
     },
     create: {
       accountId: account.id,
       date: today,
-      followers: baseFollowers,
+      followers: liveFollowers,
       followersGained,
-      reach,
-      impressions,
-      engagements,
-      profileViews: Math.round(reach * 0.05),
-      clicks: Math.round(reach * 0.025),
-      sourceType: usedLiveApi ? MetricSourceType.API : MetricSourceType.MOCK,
+      sourceType: MetricSourceType.API,
+    },
+  });
+
+  const cleanConfig = { ...parsedConfig };
+  delete cleanConfig.lastError;
+  await prisma.socialAccount.update({
+    where: { id: account.id },
+    data: {
+      isConnected: true,
+      lastSyncedAt: new Date(),
+      configJson: Object.keys(cleanConfig).length > 0 ? JSON.stringify(cleanConfig) : null,
     },
   });
 
   return {
-    mode: usedLiveApi ? 'LIVE_API' : 'SIMULATED',
-    followersSynced: baseFollowers,
-    note: usedLiveApi
-      ? 'Sinkronisasi langsung dari API platform berhasil.'
-      : 'Sinkronisasi metrik harian diperbarui (mode simulasi lokal).',
+    mode: 'LIVE_API',
+    followersSynced: liveFollowers,
+    note: 'Sinkronisasi langsung dari API platform berhasil.',
   };
 }
 
@@ -122,8 +218,8 @@ export async function syncSocialPostDetail(postId: string) {
   }
 
   let usedLiveApi = false;
-  let views = post.views + 45;
-  let likes = post.likes + 3;
+  let views = post.views;
+  let likes = post.likes;
   let comments = post.comments;
 
   if (
@@ -149,12 +245,10 @@ export async function syncSocialPostDetail(postId: string) {
         }
       }
     } catch {
-      // Fallback to simulated increment
+      // Keep existing values
     }
   }
 
-  const reach = Math.max(post.reach, Math.round(views * 0.86));
-  const impressions = Math.max(post.impressions, Math.round(views * 1.24));
   const totalEngagements = likes + comments + post.shares + post.saves;
   const engagementRate = Number(((totalEngagements / Math.max(views, 1)) * 100).toFixed(2));
 
@@ -162,8 +256,6 @@ export async function syncSocialPostDetail(postId: string) {
     where: { id: post.id },
     data: {
       views,
-      reach,
-      impressions,
       likes,
       comments,
       engagementRate,
@@ -177,6 +269,6 @@ export async function syncSocialPostDetail(postId: string) {
 
   return {
     post: updated,
-    mode: usedLiveApi ? 'LIVE_API' : 'SIMULATED',
+    mode: usedLiveApi ? 'LIVE_API' : 'NO_LIVE_CREDENTIAL',
   };
 }

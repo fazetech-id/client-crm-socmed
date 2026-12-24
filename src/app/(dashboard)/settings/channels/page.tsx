@@ -43,6 +43,7 @@ interface SocialChannel {
   externalAccountId: string | null;
   syncInterval: 'MANUAL' | 'HOURLY' | 'DAILY';
   accessTokenMasked: string | null;
+  configJson?: string | null;
   isConnected: boolean;
   lastSyncedAt: string | null;
   metricsDaily: { followers: number; reach: number }[];
@@ -323,16 +324,36 @@ export default function SocialChannelsPage() {
                           {meta.channelType === 'MESSAGING' ? '—' : formatCompactNumber(followers)}
                         </td>
                         <td className="px-4 py-2.5">
-                          <button
-                            disabled={!canEdit}
-                            onClick={() => toggleStatus(ch)}
-                            className="cursor-pointer disabled:cursor-default"
-                          >
-                            <StatusBadge
-                              label={ch.isConnected ? 'Connected' : 'Paused'}
-                              tone={ch.isConnected ? 'success' : 'warning'}
-                            />
-                          </button>
+                          {(() => {
+                            let lastError = '';
+                            try {
+                              if (ch.configJson) {
+                                lastError = (JSON.parse(ch.configJson) as { lastError?: string }).lastError || '';
+                              }
+                            } catch {
+                              lastError = '';
+                            }
+                            return (
+                              <div>
+                                <button
+                                  disabled={!canEdit}
+                                  onClick={() => toggleStatus(ch)}
+                                  className="cursor-pointer disabled:cursor-default"
+                                  title={lastError || undefined}
+                                >
+                                  <StatusBadge
+                                    label={ch.isConnected ? 'Connected' : lastError ? 'Error' : 'Paused'}
+                                    tone={ch.isConnected ? 'success' : lastError ? 'danger' : 'warning'}
+                                  />
+                                </button>
+                                {!ch.isConnected && lastError && (
+                                  <div className="mt-1 max-w-[200px] truncate text-[10px] text-rose-600" title={lastError}>
+                                    {lastError}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-2.5 font-mono text-[11px] text-zinc-500 tabular-nums">
                           {formatDateShort(ch.lastSyncedAt)}

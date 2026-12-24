@@ -49,6 +49,8 @@ export default function ChannelDetailPage({ params }: { params: Promise<{ id: st
   const [channel, setChannel] = useState<ChannelDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ valid: boolean; reason?: string } | null>(null);
   const [savedBanner, setSavedBanner] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [origin, setOrigin] = useState('https://crm.domainanda.com');
@@ -130,6 +132,32 @@ export default function ChannelDetailPage({ params }: { params: Promise<{ id: st
       body: JSON.stringify({ syncNow: true }),
     });
     loadChannel();
+  }
+
+  async function handleTestConnection() {
+    if (!channel) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await fetch('/api/social/accounts/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountId: id,
+          platform: channel.platform,
+          accessToken: form.accessToken,
+          externalAccountId: form.externalAccountId,
+          platformConfig: form.platformConfig,
+        }),
+      });
+      const json = (await res.json()) as { valid: boolean; reason?: string };
+      setTestResult(json);
+      loadChannel();
+    } catch {
+      setTestResult({ valid: false, reason: 'Gagal menghubungi server.' });
+    } finally {
+      setTesting(false);
+    }
   }
 
   async function handleDelete() {
@@ -372,7 +400,36 @@ export default function ChannelDetailPage({ params }: { params: Promise<{ id: st
             </div>
           </Panel>
 
-          <div className="flex justify-end">
+          {testResult && (
+            <div
+              className={`rounded-md border p-3 text-xs ${
+                testResult.valid
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-rose-200 bg-rose-50 text-rose-700'
+              }`}
+            >
+              {testResult.valid
+                ? 'Koneksi API valid dan channel berstatus Connected.'
+                : `Koneksi Gagal: ${testResult.reason || 'Kredensial tidak valid.'}`}
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              disabled={testing}
+              onClick={handleTestConnection}
+              className="h-9 px-4 rounded-md border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-xs font-medium text-indigo-700 cursor-pointer"
+            >
+              {testing ? 'Menguji Koneksi...' : 'Test Connection'}
+            </button>
+            <button
+              type="button"
+              onClick={handleSyncNow}
+              className="h-9 px-3.5 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 cursor-pointer"
+            >
+              Sync Sekarang
+            </button>
             <button
               type="submit"
               disabled={saving}

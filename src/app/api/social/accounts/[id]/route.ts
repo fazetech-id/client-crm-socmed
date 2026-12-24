@@ -75,26 +75,21 @@ export async function PATCH(
     parsed.data;
 
   const effectivePlatform = parsed.data.platform || existing.platform;
+  let verificationResult: { valid: boolean; reason?: string } | null = null;
 
   if (accessToken && accessToken.trim() && !accessToken.trim().startsWith('••••')) {
-    const verify = await verifyPlatformCredentials({
+    verificationResult = await verifyPlatformCredentials({
       platform: effectivePlatform,
       accessToken,
       externalAccountId: externalAccountId ?? existing.externalAccountId,
       platformConfig,
     });
-    if (!verify.valid) {
-      return NextResponse.json(
-        { error: verify.reason || 'Access Token tidak valid.' },
-        { status: 400 }
-      );
-    }
   }
 
   const masked = accessToken ? maskSecretValue(accessToken) : null;
   let mergedConfigJson: string | undefined;
 
-  if (platformConfig) {
+  if (platformConfig || verificationResult || (accessToken && !accessToken.startsWith('••••'))) {
     const prevConfig: Record<string, string> = existing.configJson
       ? JSON.parse(existing.configJson)
       : {};
@@ -102,9 +97,21 @@ export async function PATCH(
     const secretKeys = new Set(spec.extraFields.filter((f) => f.isSecret).map((f) => f.key));
     const nextConfig: Record<string, string> = { ...prevConfig };
 
-    for (const [k, v] of Object.entries(platformConfig)) {
-      if (!v || !v.trim()) continue;
-      nextConfig[k] = secretKeys.has(k) ? maskSecretValue(v) : v.trim();
+    if (platformConfig) {
+      for (const [k, v] of Object.entries(platformConfig)) {
+        if (!v || !v.trim() || k === '_liveToken') continue;
+        nextConfig[k] = secretKeys.has(k) ? maskSecretValue(v) : v.trim();
+      }
+    }
+    if (accessToken && accessToken.trim() && !accessToken.trim().startsWith('••••')) {
+      nextConfig._liveToken = accessToken.trim();
+    }
+    if (verificationResult) {
+      if (verificationResult.valid) {
+        delete nextConfig.lastError;
+      } else {
+        nextConfig.lastError = verificationResult.reason || 'Kredensial tidak valid.';
+      }
     }
     mergedConfigJson = JSON.stringify(nextConfig);
   }
@@ -113,6 +120,7 @@ export async function PATCH(
     where: { id },
     data: {
       ...rest,
+      ...(verificationResult ? { isConnected: verificationResult.valid } : {}),
       ...(profileUrl !== undefined ? { profileUrl: profileUrl || null } : {}),
       ...(externalAccountId !== undefined ? { externalAccountId: externalAccountId || null } : {}),
       ...(scopes !== undefined ? { scopes: scopes || null } : {}),
@@ -127,7 +135,7 @@ export async function PATCH(
     syncResult = await syncSocialAccountLive(account);
   }
 
-  return NextResponse.json({ account, syncResult });
+  return NextResponse.json({ account, syncResult, verification: verificationResult });
 }
 
 export async function DELETE(

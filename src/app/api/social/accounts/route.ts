@@ -23,19 +23,39 @@ const createAccountSchema = z.object({
 
 function sanitizePlatformConfig(
   platform: SocialPlatform,
-  rawConfig?: Record<string, string>
+  rawConfig?: Record<string, string>,
+  liveToken?: string,
+  lastError?: string
 ): string | null {
-  if (!rawConfig) return null;
   const spec = PLATFORM_CONFIG_SPECS[platform];
   const secretKeys = new Set(spec.extraFields.filter((f) => f.isSecret).map((f) => f.key));
   const cleaned: Record<string, string> = {};
 
-  for (const [k, v] of Object.entries(rawConfig)) {
-    if (!v || !v.trim()) continue;
-    cleaned[k] = secretKeys.has(k) ? maskSecretValue(v) : v.trim();
+  if (rawConfig) {
+    for (const [k, v] of Object.entries(rawConfig)) {
+      if (!v || !v.trim() || k === '_liveToken') continue;
+      cleaned[k] = secretKeys.has(k) ? maskSecretValue(v) : v.trim();
+    }
+  }
+  if (liveToken && liveToken.trim()) {
+    cleaned._liveToken = liveToken.trim();
+  }
+  if (lastError) {
+    cleaned.lastError = lastError;
   }
 
   return Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned) : null;
+}
+
+function stripPrivateConfig(configJson: string | null): string | null {
+  if (!configJson) return null;
+  try {
+    const parsed = JSON.parse(configJson) as Record<string, string>;
+    delete parsed._liveToken;
+    return Object.keys(parsed).length > 0 ? JSON.stringify(parsed) : null;
+  } catch {
+    return configJson;
+  }
 }
 
 export async function GET() {
@@ -53,7 +73,12 @@ export async function GET() {
     },
   });
 
-  return NextResponse.json({ accounts });
+  return NextResponse.json({
+    accounts: accounts.map((acc) => ({
+      ...acc,
+      configJson: stripPrivateConfig(acc.configJson),
+    })),
+  });
 }
 
 export async function POST(request: Request) {
@@ -83,15 +108,13 @@ export async function POST(request: Request) {
       platformConfig: parsed.data.platformConfig,
     });
 
-    if (!verify.valid) {
-      return NextResponse.json(
-        { error: verify.reason || 'Kredensial API tidak valid.' },
-        { status: 400 }
-      );
-    }
-
     const masked = parsed.data.accessToken ? maskSecretValue(parsed.data.accessToken) : null;
-    const configJson = sanitizePlatformConfig(parsed.data.platform, parsed.data.platformConfig);
+    const configJson = sanitizePlatformConfig(
+      parsed.data.platform,
+      parsed.data.platformConfig,
+      parsed.data.accessToken,
+      verify.valid ? undefined : verify.reason
+    );
 
     const account = await prisma.socialAccount.upsert({
       where: {
@@ -107,10 +130,11 @@ export async function POST(request: Request) {
         connectionMode: parsed.data.connectionMode,
         externalAccountId: parsed.data.externalAccountId || null,
         syncInterval: parsed.data.syncInterval,
+        isConnected: verify.valid,
         ...(masked ? { accessTokenMasked: masked } : {}),
         scopes: parsed.data.scopes || null,
         ...(configJson ? { configJson } : {}),
-        lastSyncedAt: new Date(),
+        lastSyncedAt: verify.valid ? new Date() : null,
       },
       create: {
         platform: parsed.data.platform,
@@ -121,10 +145,11 @@ export async function POST(request: Request) {
         connectionMode: parsed.data.connectionMode,
         externalAccountId: parsed.data.externalAccountId || null,
         syncInterval: parsed.data.syncInterval,
+        isConnected: verify.valid,
         accessTokenMasked: masked,
         scopes: parsed.data.scopes || null,
         configJson,
-        lastSyncedAt: new Date(),
+        lastSyncedAt: verify.valid ? new Date() : null,
       },
     });
 
@@ -143,7 +168,13 @@ export async function POST(request: Request) {
       });
     }
 
-    return NextResponse.json({ account }, { status: 201 });
+    return NextResponse.json(
+      {
+        account: { ...account, configJson: stripPrivateConfig(account.configJson) },
+        verification: verify,
+      },
+      { status: 201 }
+    );
   } catch (err) {
     console.error('Error creating/updating social account:', err);
     return NextResponse.json(

@@ -34,6 +34,8 @@ export default function NewChannelPage() {
   const [selectedPlatform, setSelectedPlatform] = useState<SocialPlatform>('WHATSAPP');
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ valid: boolean; reason?: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [oauthError, setOauthError] = useState('');
 
@@ -68,11 +70,35 @@ export default function NewChannelPage() {
 
   function handleSelectPlatform(p: SocialPlatform) {
     setSelectedPlatform(p);
+    setTestResult(null);
     setForm((prev) => ({
       ...prev,
       scopes: PLATFORM_CONFIG_SPECS[p].defaultScopes,
       platformConfig: {},
     }));
+  }
+
+  async function handleTestConnection() {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await fetch('/api/social/accounts/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platform: selectedPlatform,
+          accessToken: form.accessToken,
+          externalAccountId: form.externalAccountId,
+          platformConfig: form.platformConfig,
+        }),
+      });
+      const json = (await res.json()) as { valid: boolean; reason?: string };
+      setTestResult(json);
+    } catch {
+      setTestResult({ valid: false, reason: 'Gagal menghubungi server untuk uji koneksi.' });
+    } finally {
+      setTesting(false);
+    }
   }
 
   function copyWebhook() {
@@ -384,13 +410,35 @@ export default function NewChannelPage() {
             </div>
           </Panel>
 
-          <div className="flex items-center justify-end gap-3">
+          {testResult && (
+            <div
+              className={`rounded-md border p-3 text-xs ${
+                testResult.valid
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-rose-200 bg-rose-50 text-rose-700'
+              }`}
+            >
+              {testResult.valid
+                ? `Koneksi API ${meta.label} berhasil diverifikasi (Valid).`
+                : `Koneksi Gagal: ${testResult.reason || 'Kredensial tidak valid.'}`}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-3">
             <Link
               href="/settings/channels"
               className="h-9 px-4 rounded-md border border-zinc-200 bg-white text-xs font-medium text-zinc-700 inline-flex items-center"
             >
               Batal
             </Link>
+            <button
+              type="button"
+              disabled={testing}
+              onClick={handleTestConnection}
+              className="h-9 px-4 rounded-md border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-xs font-medium text-indigo-700 cursor-pointer"
+            >
+              {testing ? 'Menguji Koneksi...' : 'Test Connection'}
+            </button>
             <button
               type="submit"
               disabled={saving}
