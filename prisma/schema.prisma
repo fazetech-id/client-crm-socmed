@@ -317,8 +317,11 @@ model Message {
   senderName     String
   senderId       String?
   sender         User?            @relation(fields: [senderId], references: [id])
-  isInternalNote Boolean          @default(false)
-  createdAt      DateTime         @default(now())
+  isInternalNote    Boolean          @default(false)
+  externalMessageId String?
+  deliveryStatus    String           @default("SENT")
+  deliveryError     String?
+  createdAt         DateTime         @default(now())
 }
 
 model StorageSetting {

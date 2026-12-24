@@ -26,6 +26,9 @@ import {
   Smile,
   Clock,
   ShieldAlert,
+  Check,
+  CheckCheck,
+  AlertCircle,
 } from 'lucide-react';
 import { formatIDR } from '@/lib/format';
 import { PageHeader, StatusBadge } from '@/components/ui/EnterprisePrimitives';
@@ -58,6 +61,8 @@ interface MessageItem {
   fileSize: number | null;
   senderName: string;
   isInternalNote: boolean;
+  deliveryStatus?: string;
+  deliveryError?: string | null;
   createdAt: string;
 }
 
@@ -596,13 +601,51 @@ export default function InboxPage() {
                         )}
                         {msg.body && <p>{msg.body}</p>}
                       </div>
-                      <span className="text-[10px] text-zinc-400 mt-1 px-1 font-mono">
-                        {msg.senderName} ·{' '}
-                        {new Date(msg.createdAt).toLocaleTimeString('id-ID', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
+                      <div className="flex items-center gap-1.5 mt-1 px-1 text-[10px] text-zinc-400 font-mono">
+                        <span>
+                          {msg.senderName} ·{' '}
+                          {new Date(msg.createdAt).toLocaleTimeString('id-ID', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        {isOutbound && (() => {
+                          const st = (msg.deliveryStatus || 'SENT').toUpperCase();
+                          if (st === 'PENDING') {
+                            return (
+                              <span className="inline-flex items-center gap-0.5 text-amber-600" title={msg.deliveryError || 'Menunggu pengiriman'}>
+                                <Clock className="w-3 h-3" /> Pending
+                              </span>
+                            );
+                          }
+                          if (st === 'FAILED') {
+                            return (
+                              <span className="inline-flex items-center gap-0.5 text-rose-600" title={msg.deliveryError || 'Gagal terkirim'}>
+                                <AlertCircle className="w-3 h-3" /> Gagal
+                              </span>
+                            );
+                          }
+                          if (st === 'READ') {
+                            return (
+                              <span className="inline-flex items-center gap-0.5 text-sky-600" title="Dibaca">
+                                <CheckCheck className="w-3.5 h-3.5" /> Read
+                              </span>
+                            );
+                          }
+                          if (st === 'DELIVERED') {
+                            return (
+                              <span className="inline-flex items-center gap-0.5 text-zinc-500" title="Diterima di perangkat">
+                                <CheckCheck className="w-3.5 h-3.5" /> Delivered
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="inline-flex items-center gap-0.5 text-zinc-400" title="Terkirim">
+                              <Check className="w-3 h-3" /> Sent
+                            </span>
+                          );
+                        })()}
+                      </div>
                     </div>
                   );
                 })}

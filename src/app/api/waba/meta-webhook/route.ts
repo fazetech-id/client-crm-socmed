@@ -103,17 +103,28 @@ export async function POST(req: NextRequest) {
         const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
         for (const st of statuses) {
           const firstError = Array.isArray(st?.errors) ? st.errors[0] : null;
+          const nextStatus = String(st?.status || 'DELIVERED').toUpperCase();
           await prisma.wabaWebhookLog.create({
             data: {
               socialAccountId: wabaAccount.id,
               eventType: 'MESSAGE_STATUS',
-              status: String(st?.status || 'DELIVERED').toUpperCase(),
+              status: nextStatus,
               recipientPhone: st?.recipient_id ? String(st.recipient_id) : null,
               errorCode: firstError?.code ? String(firstError.code) : null,
               errorMessage: firstError?.title ? String(firstError.title) : null,
               payloadSummary: `Meta Webhook Status: ${st?.status || 'unknown'} (${st?.id || 'wamid'})`,
             },
           });
+
+          if (st?.id) {
+            await prisma.message.updateMany({
+              where: { externalMessageId: String(st.id) },
+              data: {
+                deliveryStatus: nextStatus,
+                ...(firstError?.title ? { deliveryError: String(firstError.title) } : {}),
+              },
+            });
+          }
         }
 
         const messages = Array.isArray(value?.messages) ? value.messages : [];

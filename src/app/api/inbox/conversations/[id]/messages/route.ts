@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { MessageDirection } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSession } from '@/lib/auth';
+import { sendMetaWabaText } from '@/lib/waba/meta-client';
 
 const createMessageSchema = z.object({
   body: z.string().default(''),
@@ -33,13 +34,62 @@ export async function POST(
 
   const conv = await prisma.conversation.findUnique({
     where: { id },
-    include: { contact: { select: { name: true } } },
+    include: { contact: { select: { name: true, phone: true } } },
   });
   if (!conv) {
     return NextResponse.json({ error: 'Percakapan tidak ditemukan' }, { status: 404 });
   }
 
   const isInbound = parsed.data.direction === 'INBOUND' && !parsed.data.isInternalNote;
+
+  let externalMessageId: string | null = null;
+  let deliveryStatus = 'SENT';
+  let deliveryError: string | null = null;
+
+  if (!isInbound && !parsed.data.isInternalNote && conv.channel === 'WHATSAPP') {
+    if (!conv.contact.phone) {
+      deliveryStatus = 'FAILED';
+      deliveryError = 'Kontak tidak memiliki nomor WhatsApp.';
+    } else {
+      const waAccount = await prisma.socialAccount.findFirst({
+        where: { platform: 'WHATSAPP' },
+        orderBy: [{ isConnected: 'desc' }, { createdAt: 'asc' }],
+        select: { externalAccountId: true, configJson: true },
+      });
+
+      let liveToken = '';
+      if (waAccount?.configJson) {
+        try {
+          liveToken = (JSON.parse(waAccount.configJson) as { _liveToken?: string })._liveToken || '';
+        } catch {
+          liveToken = '';
+        }
+      }
+
+      const textToSend =
+        parsed.data.body.trim() ||
+        (parsed.data.mediaUrl ? `${parsed.data.fileName || 'Lampiran'}: ${parsed.data.mediaUrl}` : '');
+
+      if (waAccount?.externalAccountId && liveToken && textToSend) {
+        const sendRes = await sendMetaWabaText({
+          phoneNumberId: waAccount.externalAccountId,
+          accessToken: liveToken,
+          to: conv.contact.phone,
+          body: textToSend,
+        });
+        if (sendRes.ok) {
+          externalMessageId = sendRes.messageId || null;
+          deliveryStatus = 'SENT';
+        } else {
+          deliveryStatus = 'FAILED';
+          deliveryError = sendRes.error || 'Gagal mengirim ke Meta Cloud API.';
+        }
+      } else {
+        deliveryStatus = 'PENDING';
+        deliveryError = 'Phone Number ID atau System User Token WABA belum lengkap.';
+      }
+    }
+  }
 
   const message = await prisma.message.create({
     data: {
@@ -51,6 +101,9 @@ export async function POST(
       fileName: parsed.data.fileName || null,
       fileSize: parsed.data.fileSize || null,
       isInternalNote: parsed.data.isInternalNote,
+      externalMessageId,
+      deliveryStatus,
+      deliveryError,
       senderName: isInbound ? conv.contact.name : session.name,
       senderId: isInbound ? null : session.id,
     },
