@@ -117,9 +117,15 @@ export async function POST(req: NextRequest) {
         }
 
         const messages = Array.isArray(value?.messages) ? value.messages : [];
+        const waContacts = Array.isArray(value?.contacts) ? value.contacts : [];
         for (const msg of messages) {
           const from = msg?.from ? String(msg.from) : '';
-          const textBody = msg?.text?.body ? String(msg.text.body) : '';
+          const textBody =
+            msg?.text?.body
+              ? String(msg.text.body)
+              : msg?.button?.text
+                ? String(msg.button.text)
+                : `[${String(msg?.type || 'pesan')}]`;
 
           await prisma.wabaWebhookLog.create({
             data: {
@@ -127,9 +133,75 @@ export async function POST(req: NextRequest) {
               eventType: 'INBOUND_MESSAGE',
               status: 'RECEIVED',
               recipientPhone: from || null,
-              payloadSummary: `Pesan masuk: "${textBody.slice(0, 120) || msg?.type || 'media'}"`,
+              payloadSummary: `Pesan masuk: "${textBody.slice(0, 120)}"`,
             },
           });
+
+          // Auto-create or update Contact + Omnichannel Inbox Conversation & Message
+          if (from) {
+            const profileName =
+              waContacts.find((c: { wa_id?: string; profile?: { name?: string } }) => c?.wa_id === from)
+                ?.profile?.name || from;
+
+            let contact = await prisma.contact.findFirst({
+              where: { phone: { contains: from.slice(-8) } },
+            });
+            if (!contact) {
+              const fallbackOwner = await prisma.user.findFirst({
+                where: { isActive: true },
+                orderBy: { createdAt: 'asc' },
+                select: { id: true },
+              });
+              if (fallbackOwner) {
+                contact = await prisma.contact.create({
+                  data: {
+                    name: profileName,
+                    phone: from.startsWith('+') ? from : `+${from}`,
+                    source: 'WHATSAPP',
+                    ownerId: fallbackOwner.id,
+                  },
+                });
+              }
+            }
+
+            if (contact) {
+              let conv = await prisma.conversation.findFirst({
+                where: { contactId: contact.id, channel: 'WHATSAPP' },
+                orderBy: { updatedAt: 'desc' },
+              });
+              if (!conv) {
+                conv = await prisma.conversation.create({
+                  data: {
+                    contactId: contact.id,
+                    channel: 'WHATSAPP',
+                    status: 'OPEN',
+                    unreadCount: 1,
+                    lastMessagePreview: textBody.slice(0, 140),
+                    lastMessageAt: new Date(),
+                  },
+                });
+              } else {
+                await prisma.conversation.update({
+                  where: { id: conv.id },
+                  data: {
+                    status: 'OPEN',
+                    unreadCount: { increment: 1 },
+                    lastMessagePreview: textBody.slice(0, 140),
+                    lastMessageAt: new Date(),
+                  },
+                });
+              }
+
+              await prisma.message.create({
+                data: {
+                  conversationId: conv.id,
+                  direction: 'INBOUND',
+                  body: textBody,
+                  senderName: profileName,
+                },
+              });
+            }
+          }
 
           // Auto OPT_OUT when contact replies STOP or UNSUBSCRIBE
           if (from && /\b(stop|unsubscribe|berhenti)\b/i.test(textBody)) {
