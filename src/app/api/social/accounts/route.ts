@@ -4,6 +4,7 @@ import { MetricSourceType, SocialPlatform } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { canEditSocial, getSession } from '@/lib/auth';
 import { maskSecretValue, PLATFORM_CONFIG_SPECS } from '@/lib/social/channel-configs';
+import { verifyPlatformCredentials } from '@/lib/social/verify-token';
 
 const createAccountSchema = z.object({
   platform: z.nativeEnum(SocialPlatform),
@@ -71,6 +72,20 @@ export async function POST(request: Request) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || 'Data channel tidak valid' },
+        { status: 400 }
+      );
+    }
+
+    const verify = await verifyPlatformCredentials({
+      platform: parsed.data.platform,
+      accessToken: parsed.data.accessToken,
+      externalAccountId: parsed.data.externalAccountId,
+      platformConfig: parsed.data.platformConfig,
+    });
+
+    if (!verify.valid) {
+      return NextResponse.json(
+        { error: verify.reason || 'Kredensial API tidak valid.' },
         { status: 400 }
       );
     }

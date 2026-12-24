@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { canEditSocial, getSession } from '@/lib/auth';
 import { maskSecretValue, PLATFORM_CONFIG_SPECS } from '@/lib/social/channel-configs';
 import { syncSocialAccountLive } from '@/lib/social/live-sync';
+import { verifyPlatformCredentials } from '@/lib/social/verify-token';
 
 const updateAccountSchema = z.object({
   platform: z.nativeEnum(SocialPlatform).optional(),
@@ -73,8 +74,24 @@ export async function PATCH(
   const { syncNow, profileUrl, accessToken, externalAccountId, scopes, platformConfig, ...rest } =
     parsed.data;
 
-  const masked = accessToken ? maskSecretValue(accessToken) : null;
   const effectivePlatform = parsed.data.platform || existing.platform;
+
+  if (accessToken && accessToken.trim() && !accessToken.trim().startsWith('••••')) {
+    const verify = await verifyPlatformCredentials({
+      platform: effectivePlatform,
+      accessToken,
+      externalAccountId: externalAccountId ?? existing.externalAccountId,
+      platformConfig,
+    });
+    if (!verify.valid) {
+      return NextResponse.json(
+        { error: verify.reason || 'Access Token tidak valid.' },
+        { status: 400 }
+      );
+    }
+  }
+
+  const masked = accessToken ? maskSecretValue(accessToken) : null;
   let mergedConfigJson: string | undefined;
 
   if (platformConfig) {
