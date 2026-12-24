@@ -14,6 +14,7 @@ import {
   Megaphone,
   MessageSquareText,
   Plus,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -201,6 +202,8 @@ export default function WabaHubPage() {
   const [templateCategory, setTemplateCategory] = useState('ALL');
   const [templateStatus, setTemplateStatus] = useState('ALL');
   const [busyTemplateId, setBusyTemplateId] = useState<string | null>(null);
+  const [syncingTemplates, setSyncingTemplates] = useState(false);
+  const [syncTemplateMsg, setSyncTemplateMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Automations
   const [autoReplies, setAutoReplies] = useState<WabaAutoReply[]>([]);
@@ -219,6 +222,7 @@ export default function WabaHubPage() {
   // Profile / Config
   const [config, setConfig] = useState<WabaConfig | null>(null);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [syncingConfig, setSyncingConfig] = useState(false);
   const [configSavedMsg, setConfigSavedMsg] = useState('');
 
   const fetchBroadcasts = useCallback(
@@ -362,19 +366,49 @@ export default function WabaHubPage() {
   };
 
   const handleDeleteTemplate = async (tpl: WabaTemplate) => {
-    if (!window.confirm(`Hapus template "${tpl.name}"? Campaign terkait juga akan terhapus.`)) {
+    if (!window.confirm(`Hapus template "${tpl.name}"? Template akan dihapus dari Meta & CRM.`)) {
       return;
     }
     setBusyTemplateId(tpl.id);
+    setSyncTemplateMsg(null);
     try {
       const res = await fetch(`/api/waba/templates/${tpl.id}`, {
         method: 'DELETE',
       });
+      const json = await res.json();
       if (res.ok) {
         await Promise.all([fetchTemplates(), fetchBroadcasts(pagination.page)]);
+      } else {
+        setSyncTemplateMsg({ ok: false, text: json.error || 'Gagal menghapus template.' });
       }
     } finally {
       setBusyTemplateId(null);
+    }
+  };
+
+  const handleSyncTemplatesFromMeta = async () => {
+    setSyncingTemplates(true);
+    setSyncTemplateMsg(null);
+    try {
+      const res = await fetch('/api/waba/templates/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ socialAccountId: selectedAccountId }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setSyncTemplateMsg({ ok: false, text: json.error || 'Gagal sinkronisasi template.' });
+      } else {
+        setSyncTemplateMsg({
+          ok: true,
+          text: `Berhasil menyinkronkan ${json.syncedCount || 0} template resmi dari Meta.`,
+        });
+        await Promise.all([fetchTemplates(), fetchBroadcasts(pagination.page)]);
+      }
+    } catch {
+      setSyncTemplateMsg({ ok: false, text: 'Gagal menghubungi server untuk sync template.' });
+    } finally {
+      setSyncingTemplates(false);
     }
   };
 
@@ -436,12 +470,41 @@ export default function WabaHubPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(config),
       });
+      const json = await res.json();
       if (res.ok) {
-        setConfigSavedMsg('Profil bisnis & konfigurasi WABA berhasil disimpan.');
+        setConfigSavedMsg(
+          json.metaSynced
+            ? 'Profil bisnis berhasil disimpan & disinkronkan ke Meta.'
+            : 'Profil bisnis & konfigurasi WABA berhasil disimpan.'
+        );
         fetchConfig();
+      } else {
+        setConfigSavedMsg(json.error || 'Gagal menyimpan profil bisnis.');
       }
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleSyncConfigFromMeta = async () => {
+    if (!selectedAccountId || selectedAccountId === 'ALL') return;
+    setSyncingConfig(true);
+    setConfigSavedMsg('');
+    try {
+      const res = await fetch('/api/waba/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ socialAccountId: selectedAccountId }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setConfigSavedMsg('Quality Rating, Tier, dan Profil Bisnis berhasil ditarik dari Meta.');
+        fetchConfig();
+      } else {
+        setConfigSavedMsg(json.error || 'Gagal menarik profil dari Meta.');
+      }
+    } finally {
+      setSyncingConfig(false);
     }
   };
 
@@ -788,9 +851,30 @@ export default function WabaHubPage() {
                   <option value="PENDING">PENDING</option>
                   <option value="REJECTED">REJECTED</option>
                 </select>
+                <button
+                  type="button"
+                  disabled={syncingTemplates}
+                  onClick={handleSyncTemplatesFromMeta}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingTemplates ? 'animate-spin' : ''}`} />
+                  {syncingTemplates ? 'Syncing...' : 'Sync dari Meta'}
+                </button>
               </div>
             }
           />
+
+          {syncTemplateMsg && (
+            <div
+              className={`mx-5 mt-4 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+                syncTemplateMsg.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-rose-200 bg-rose-50 text-rose-700'
+              }`}
+            >
+              {syncTemplateMsg.text}
+            </div>
+          )}
 
           {templates.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-center">
@@ -1177,6 +1261,20 @@ export default function WabaHubPage() {
           <PanelHeader
             title="Profil Bisnis, Quality Rating & Konfigurasi Webhook"
             subtitle="Kelola informasi resmi WhatsApp Business Profile untuk akun WABA yang dipilih."
+            right={
+              selectedAccountId &&
+              selectedAccountId !== 'ALL' && (
+                <button
+                  type="button"
+                  disabled={syncingConfig}
+                  onClick={handleSyncConfigFromMeta}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncingConfig ? 'animate-spin' : ''}`} />
+                  {syncingConfig ? 'Syncing...' : 'Sync dari Meta'}
+                </button>
+              )
+            }
           />
           {!config ? (
             <div className="p-8 text-center text-xs text-zinc-500">

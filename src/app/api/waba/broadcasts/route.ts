@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSession, hasPermission } from '@/lib/auth';
 import { recordAuditLog } from '@/lib/audit';
+import { getWabaCredentials, sendMetaWabaTemplate } from '@/lib/waba/meta-client';
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
@@ -152,13 +153,57 @@ export async function POST(req: NextRequest) {
       targetSummary = `Tag: ${tag?.name || targetValue}`;
     }
 
-    const recipientCount = await prisma.contact.count({ where: contactWhere });
+    const recipients = await prisma.contact.findMany({
+      where: contactWhere,
+      select: { id: true, phone: true },
+    });
+    const recipientCount = recipients.length;
     const isScheduled = Boolean(scheduledAtRaw && new Date(scheduledAtRaw) > new Date());
 
-    const sentCount = isScheduled ? 0 : recipientCount;
-    const failedCount = isScheduled ? 0 : Math.floor(recipientCount * 0.02);
-    const deliveredCount = isScheduled ? 0 : Math.max(0, sentCount - failedCount);
-    const readCount = isScheduled ? 0 : Math.floor(deliveredCount * 0.72);
+    let sentCount = 0;
+    let failedCount = 0;
+    const deliveredCount = 0;
+    const readCount = 0;
+    let finalStatus = isScheduled ? 'SCHEDULED' : 'COMPLETED';
+
+    if (!isScheduled && recipientCount > 0) {
+      const creds = await getWabaCredentials(template.socialAccountId);
+      if (!creds?.phoneNumberId || !creds?.accessToken) {
+        return NextResponse.json(
+          {
+            error:
+              'Phone Number ID dan System User Permanent Token WABA belum dikonfigurasi di Channels & Adapters.',
+          },
+          { status: 400 }
+        );
+      }
+
+      // Send real WhatsApp templates in batches of 10
+      for (let i = 0; i < recipients.length; i += 10) {
+        const batch = recipients.slice(i, i + 10);
+        const results = await Promise.all(
+          batch.map((c) =>
+            c.phone
+              ? sendMetaWabaTemplate({
+                  phoneNumberId: creds.phoneNumberId,
+                  accessToken: creds.accessToken,
+                  to: c.phone,
+                  templateName: template.name,
+                  languageCode: template.language,
+                })
+              : Promise.resolve({ mode: 'LIVE_META_API' as const, ok: false })
+          )
+        );
+        for (const r of results) {
+          if (r.ok) sentCount += 1;
+          else failedCount += 1;
+        }
+      }
+
+      if (sentCount === 0 && failedCount > 0) {
+        finalStatus = 'FAILED';
+      }
+    }
 
     const broadcast = await prisma.wabaBroadcast.create({
       data: {
@@ -171,7 +216,7 @@ export async function POST(req: NextRequest) {
         deliveredCount,
         readCount,
         failedCount,
-        status: isScheduled ? 'SCHEDULED' : 'COMPLETED',
+        status: finalStatus,
         scheduledAt: scheduledAtRaw ? new Date(scheduledAtRaw) : null,
         sentAt: isScheduled ? null : new Date(),
         createdById: session.id,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { getWabaCredentials, sendMetaWabaText } from '@/lib/waba/meta-client';
 
 /**
  * Meta Cloud API Webhook Verification (GET)
@@ -220,11 +221,101 @@ export async function POST(req: NextRequest) {
               where: { phone: { contains: from.slice(-8) } },
               data: { wabaOptInStatus: 'OPT_OUT', wabaOptOutAt: new Date() },
             });
+          } else if (from && textBody) {
+            // Execute active WabaAutoReplyRule (KEYWORD first, then WELCOME)
+            const activeRules = await prisma.wabaAutoReplyRule.findMany({
+              where: { socialAccountId: wabaAccount.id, isActive: true },
+              orderBy: { createdAt: 'asc' },
+            });
+            const lowerBody = textBody.toLowerCase();
+            let matchedRule = activeRules.find((r) => {
+              if (r.triggerType !== 'KEYWORD' || !r.keywords) return false;
+              return r.keywords
+                .split(',')
+                .map((k) => k.trim().toLowerCase())
+                .filter(Boolean)
+                .some((kw) => lowerBody.includes(kw));
+            });
+
+            if (!matchedRule) {
+              const welcomeRule = activeRules.find((r) => r.triggerType === 'WELCOME');
+              if (welcomeRule) {
+                const msgCount = await prisma.message.count({
+                  where: { conversation: { contact: { phone: { contains: from.slice(-8) } }, channel: 'WHATSAPP' } },
+                });
+                if (msgCount <= 1) matchedRule = welcomeRule;
+              }
+            }
+
+            if (matchedRule?.replyText) {
+              const creds = await getWabaCredentials(wabaAccount.id);
+              if (creds?.phoneNumberId && creds?.accessToken) {
+                const autoRes = await sendMetaWabaText({
+                  phoneNumberId: creds.phoneNumberId,
+                  accessToken: creds.accessToken,
+                  to: from,
+                  body: matchedRule.replyText,
+                });
+                if (autoRes.ok) {
+                  await prisma.wabaAutoReplyRule.update({
+                    where: { id: matchedRule.id },
+                    data: { hitCount: { increment: 1 } },
+                  });
+                  const conv = await prisma.conversation.findFirst({
+                    where: { contact: { phone: { contains: from.slice(-8) } }, channel: 'WHATSAPP' },
+                    orderBy: { updatedAt: 'desc' },
+                  });
+                  if (conv) {
+                    await prisma.message.create({
+                      data: {
+                        conversationId: conv.id,
+                        direction: 'OUTBOUND',
+                        body: matchedRule.replyText,
+                        senderName: `Auto-Reply (${matchedRule.name})`,
+                        externalMessageId: autoRes.messageId || null,
+                        deliveryStatus: 'SENT',
+                      },
+                    });
+                  }
+                }
+              }
+            }
           }
         }
 
-        // Catch-all for other Meta test webhook fields (e.g. message_template_status_update, account_update)
-        if (statuses.length === 0 && messages.length === 0) {
+        // Handle Template Status & Category Updates from Meta
+        const fieldName = String(change?.field || '');
+        if (fieldName === 'message_template_status_update' && value?.message_template_name) {
+          const tplName = String(value.message_template_name);
+          const nextStatus = String(value.event || 'PENDING').toUpperCase();
+          await prisma.wabaTemplate.updateMany({
+            where: { socialAccountId: wabaAccount.id, name: tplName },
+            data: { status: nextStatus },
+          });
+          await prisma.wabaWebhookLog.create({
+            data: {
+              socialAccountId: wabaAccount.id,
+              eventType: 'TEMPLATE_STATUS_UPDATE',
+              status: nextStatus,
+              payloadSummary: `Status template "${tplName}" diperbarui Meta menjadi ${nextStatus}`,
+            },
+          });
+        } else if (fieldName === 'message_template_category_update' && value?.message_template_name) {
+          const tplName = String(value.message_template_name);
+          const nextCategory = String(value.new_category || 'MARKETING').toUpperCase();
+          await prisma.wabaTemplate.updateMany({
+            where: { socialAccountId: wabaAccount.id, name: tplName },
+            data: { category: nextCategory },
+          });
+          await prisma.wabaWebhookLog.create({
+            data: {
+              socialAccountId: wabaAccount.id,
+              eventType: 'TEMPLATE_CATEGORY_UPDATE',
+              status: nextCategory,
+              payloadSummary: `Kategori template "${tplName}" diubah Meta menjadi ${nextCategory}`,
+            },
+          });
+        } else if (statuses.length === 0 && messages.length === 0) {
           await prisma.wabaWebhookLog.create({
             data: {
               socialAccountId: wabaAccount.id,

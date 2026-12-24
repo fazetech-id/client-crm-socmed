@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSession, hasPermission } from '@/lib/auth';
+import { deleteMetaWabaTemplate, getWabaCredentials } from '@/lib/waba/meta-client';
+import { recordAuditLog } from '@/lib/audit';
 
 export async function PATCH(
   req: NextRequest,
@@ -57,7 +59,36 @@ export async function DELETE(
   const { id } = await context.params;
 
   try {
+    const existing = await prisma.wabaTemplate.findUnique({
+      where: { id },
+      select: { id: true, name: true, socialAccountId: true },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'Template tidak ditemukan.' }, { status: 404 });
+    }
+
+    const creds = await getWabaCredentials(existing.socialAccountId);
+    if (creds?.wabaId && creds?.accessToken) {
+      const metaDel = await deleteMetaWabaTemplate(creds.wabaId, creds.accessToken, existing.name);
+      if (!metaDel.ok) {
+        return NextResponse.json(
+          { error: `Gagal menghapus template di Meta: ${metaDel.error}` },
+          { status: 400 }
+        );
+      }
+    }
+
     await prisma.wabaTemplate.delete({ where: { id } });
+
+    await recordAuditLog({
+      userId: session.id,
+      userName: session.name,
+      action: 'DELETE',
+      entityType: 'WABA_TEMPLATE',
+      entityId: existing.id,
+      summary: `Menghapus template WABA "${existing.name}"`,
+    });
+
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('Error deleting WABA template:', err);

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSession, hasPermission } from '@/lib/auth';
 import { recordAuditLog } from '@/lib/audit';
+import { createMetaWabaTemplate, getWabaCredentials } from '@/lib/waba/meta-client';
 
 export async function GET(req: NextRequest) {
   const session = await getSession();
@@ -105,13 +106,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let finalStatus = status;
+    const creds = await getWabaCredentials(socialAccountId);
+    if (creds?.wabaId && creds?.accessToken) {
+      const metaRes = await createMetaWabaTemplate(creds.wabaId, creds.accessToken, {
+        name: rawName,
+        category,
+        language,
+        headerText,
+        bodyText,
+        footerText,
+        buttonLabel,
+      });
+      if (!metaRes.ok) {
+        return NextResponse.json(
+          { error: `Meta menolak template: ${metaRes.error}` },
+          { status: 400 }
+        );
+      }
+      finalStatus = metaRes.status || 'PENDING';
+    }
+
     const template = await prisma.wabaTemplate.create({
       data: {
         socialAccountId,
         name: rawName,
         category,
         language,
-        status,
+        status: finalStatus,
         headerText,
         bodyText,
         footerText,
